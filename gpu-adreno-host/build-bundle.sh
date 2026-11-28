@@ -49,21 +49,17 @@ arch_flags = ['-arch', 'arm64', '-isysroot', sdk, '-mios-version-min=16.0']
 [binaries]
 c = ['xcrun', '--sdk', 'iphoneos', 'clang']
 cpp = ['xcrun', '--sdk', 'iphoneos', 'clang++']
-objc = ['xcrun', '--sdk', 'iphoneos', 'clang']
-objcpp = ['xcrun', '--sdk', 'iphoneos', 'clang++']
 ar = ['xcrun', '--sdk', 'iphoneos', 'ar']
 strip = ['xcrun', '--sdk', 'iphoneos', 'strip']
 pkg-config = '$(command -v pkg-config)'
 
 [built-in options]
-c_args = arch_flags + ['-target', 'arm64-apple-ios16.0', '-g0', '-include', 'dlfcn.h', '-DUTIL_ARCH_LITTLE_ENDIAN=1', '-DUTIL_ARCH_BIG_ENDIAN=0']
+c_args = arch_flags + ['-target', 'arm64-apple-ios16.0', '-g0', '-include', 'dlfcn.h']
 cpp_args = arch_flags + ['-target', 'arm64-apple-ios16.0', '-g0']
-objc_args = arch_flags + ['-target', 'arm64-apple-ios16.0', '-g0']
-objcpp_args = arch_flags + ['-target', 'arm64-apple-ios16.0', '-g0']
 c_link_args = arch_flags + ['-target', 'arm64-apple-ios16.0']
 cpp_link_args = arch_flags + ['-target', 'arm64-apple-ios16.0']
-objc_link_args = arch_flags + ['-target', 'arm64-apple-ios16.0']
-objcpp_link_args = arch_flags + ['-target', 'arm64-apple-ios16.0']
+default_library = 'static'
+buildtype = 'release'
 
 [properties]
 pkg_config_libdir = ['$OUT/pc']
@@ -94,7 +90,7 @@ LIBS=$(cd "$B" && for t in $T; do echo "$B/$t"; done)
 # ---------------------------------------------------------------- the driver
 log "driver objects"
 I="$SRC"
-CF="-DNDEBUG -D__APPLE__ -DUTIL_ARCH_LITTLE_ENDIAN=1 -DUTIL_ARCH_BIG_ENDIAN=0 -DHAVE_STRUCT_TIMESPEC -DHAVE_PTHREAD -DHAVE_ENDIAN_H -DHAVE_DLFCN_H -DHAVE_SYS_SYSCTL_H -include dlfcn.h
+CF="-DNDEBUG -D__APPLE__ -DHAVE_STRUCT_TIMESPEC -DHAVE_PTHREAD -DHAVE_ENDIAN_H -DHAVE_DLFCN_H -DHAVE_SYS_SYSCTL_H -include dlfcn.h
  -I$I/include -I$I/src -I$B/src -I$B/include
  -I$I/src/gallium/include -I$I/src/gallium/auxiliary -I$B/src/gallium/auxiliary
  -I$I/src/gallium/drivers -I$I/src/gallium/winsys
@@ -119,6 +115,7 @@ $CC $TARGET -fobjc-arc -O2 -g -bundle -Wno-deprecated-declarations -I"$MALI/driv
     -o "$BUNDLE/MappleMTLDriver" 2>&1 | tee "$OUT/link.log"
 test "${PIPESTATUS[0]}" -eq 0
 sed "s/BUILD_VERSION/$(date +%Y%m%d.%H%M)/" "$MALI/ios/Info.plist" > "$BUNDLE/Info.plist"
+xcrun --sdk iphoneos nm -n "$BUNDLE/MappleMTLDriver" > "$OUT/dist/symbols.txt" || true
 rm -rf "$BUNDLE/MappleMTLDriver.dSYM"
 codesign -s - -f "$BUNDLE"
 

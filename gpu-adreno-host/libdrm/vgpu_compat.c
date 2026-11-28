@@ -2,6 +2,8 @@
 // The sync/IOSurface extensions have no Adreno counterpart yet: they fail cleanly, and the driver's paths that use
 // them are Panfrost-only (dev->panfrost is false).
 #include <errno.h>
+#include <execinfo.h>
+#include <signal.h>
 #include <string.h>
 #include <unistd.h>
 #include "vgpu.h"
@@ -27,3 +29,28 @@ int drmSyncobjReleaseXNU(int fd, uint32_t handle) { (void)fd; (void)handle; retu
 int vmg_drm_surface_fd(int device_fd, uint32_t surface_id, unsigned plane) { (void)device_fd; (void)surface_id; (void)plane; return -1; }
 int vmg_drm_bo_fd(int device_fd, uint32_t handle) { (void)device_fd; (void)handle; return -1; }
 void vmg_drm_surface_fd_close(int fd) { if (fd >= 0) close(fd); }
+
+// Debug aid: a backtrace with symbol names on stderr (backboardd'"'"'s stderr is in the phone'"'"'s log) when the driver crashes.
+// Then the default action runs, so ReportCrash and the kernel'"'"'s CRASH lines still happen. Remove once the crash is found.
+static void msm_crash(int sig, siginfo_t *si, void *ctx)
+{
+	(void)ctx;
+	void *bt[40];
+	int n = backtrace(bt, 40);
+	static const char hdr[] = "VMG: crash backtrace:\n";
+	(void)!write(2, hdr, sizeof hdr - 1);
+	backtrace_symbols_fd(bt, n, 2);
+	(void)si;
+	signal(sig, SIG_DFL);
+	raise(sig);
+}
+
+__attribute__((constructor)) static void msm_install_crash_handler(void)
+{
+	struct sigaction sa;
+	memset(&sa, 0, sizeof sa);
+	sa.sa_sigaction = msm_crash;
+	sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+	sigaction(SIGSEGV, &sa, NULL);
+	sigaction(SIGBUS, &sa, NULL);
+}

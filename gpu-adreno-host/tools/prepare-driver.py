@@ -115,7 +115,7 @@ crumb('    dev->velems_empty = dev->pipe->create_vertex_elements_state(dev->pipe
 crumb('    dev->blend_default = dev->pipe->create_blend_state(dev->pipe, &bs);\n', 'blend', '(void *)dev->blend_default')
 crumb('    dev->dsa_default = dev->pipe->create_depth_stencil_alpha_state(dev->pipe, &dsa);\n', 'dsa', '(void *)dev->dsa_default')
 crumb('        dev->fs_empty = dev->pipe->create_fs_state(dev->pipe, &fs);\n', 'fs_empty', '(void *)dev->fs_empty')
-crumb('    dev->raster_dirty = true;\n', 'device ready')
+crumb('    dev->raster_dirty = true;\n', 'device ready, vmg_device_create at', '(void *)vmg_device_create')
 open(p_scr, "w").write(t)
 
 print("driver sources prepared")
