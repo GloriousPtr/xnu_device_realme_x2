@@ -101,9 +101,9 @@ open(p_ex, "w").write(e)
 # Update vmg_air.c: initialize nir_builder cursor before declare_inputs()
 p_air = f"{gpu_dir}/driver/vmg_air.c"
 a = open(p_air).read()
-anchor = "    t.impl->structured = false;\n"
+anchor = "t.impl->structured = false;"
 assert anchor in a, "anchor not found in vmg_air.c"
-a = a.replace(anchor, anchor + "    t.b.cursor = nir_after_block(nir_start_block(t.impl));\n", 1)
+a = a.replace(anchor, anchor + "t.b.cursor = nir_after_block(nir_start_block(t.impl));", 1)
 open(p_air, "w").write(a)
 
 # Breadcrumbs on stderr (the phone's log shows backboardd's stderr as "|backboardd| ..."): where vmg_device_create gets to.
