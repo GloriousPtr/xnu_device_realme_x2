@@ -23,7 +23,9 @@ int drmOpenWithType(const char *name, const char *busid, int type)
 drmVersionPtr drmGetVersion(int fd)
 {
 	struct msm_info info;
-	if (msm_call(fd, MSM_SEL_INFO, NULL, 0, &info, sizeof info) || info.abi != MSM_ABI) return NULL;
+	int r = msm_call(fd, MSM_SEL_INFO, NULL, 0, &info, sizeof info);
+	if (r) { errno = -r; return NULL; }
+	if (info.abi != MSM_ABI) { errno = EPROTO; return NULL; }
 	drmVersionPtr d = calloc(1, sizeof *d);
 	if (!d) return NULL;
 	d->version_major = 1;

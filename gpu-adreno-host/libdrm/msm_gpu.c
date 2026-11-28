@@ -1,32 +1,56 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include "msm_gpu.h"
 
 #define MAX_CONN 16
 #define MAX_MAP  1024
 
-static struct { int fd; void *conn; const struct msm_backend *be; } g_conn[MAX_CONN];
-static struct { void *addr; size_t size; uint64_t handle; int fd; } g_map[MAX_MAP];
+// A connection is found by the identity (device, inode) of its file, not by the fd number: Mesa dup()s the fd it is given
+// (fd_device_new_dup), and the copy has to find the same connection.
+static struct { dev_t dev; ino_t ino; void *conn; const struct msm_backend *be; } g_conn[MAX_CONN];
+static struct { void *addr; size_t size; uint64_t handle; dev_t dev; ino_t ino; } g_map[MAX_MAP];
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static const struct msm_backend *g_backend = &msm_backend_iokit;
 
 void msm_set_backend(const struct msm_backend *backend) { g_backend = backend ? backend : &msm_backend_iokit; }
 const char *msm_backend_name(void) { return g_backend->name; }
 
+// A real fd with an inode of its own (an unlinked temporary file; /dev/null would give every connection the same identity).
+static int open_anon(struct stat *st)
+{
+	char buf[256];
+	const char *tmp = getenv("TMPDIR");
+	snprintf(buf, sizeof buf, "%s/msm-dev-XXXXXX", tmp ? tmp : "/tmp");
+	int fd = mkstemp(buf);
+	if (fd < 0) {
+		snprintf(buf, sizeof buf, "/tmp/msm-dev-XXXXXX");
+		fd = mkstemp(buf);
+	}
+	if (fd < 0) return -errno;
+	unlink(buf);
+	fcntl(fd, F_SETFD, FD_CLOEXEC);
+	if (fstat(fd, st) < 0) { int e = errno; close(fd); return -e; }
+	return fd;
+}
+
 int msm_open(void)
 {
-	int fd = open("/dev/null", O_RDWR);
-	if (fd < 0) return -errno;
+	struct stat st;
+	int fd = open_anon(&st);
+	if (fd < 0) return fd;
 	void *conn = NULL;
 	int r = g_backend->open(&conn);
 	if (r) { close(fd); return r; }
 	pthread_mutex_lock(&g_lock);
 	for (int i = 0; i < MAX_CONN; i++) {
 		if (!g_conn[i].be) {
-			g_conn[i].fd = fd; g_conn[i].conn = conn; g_conn[i].be = g_backend;
+			g_conn[i].dev = st.st_dev; g_conn[i].ino = st.st_ino; g_conn[i].conn = conn; g_conn[i].be = g_backend;
 			pthread_mutex_unlock(&g_lock);
 			return fd;
 		}
@@ -37,10 +61,17 @@ int msm_open(void)
 	return -EMFILE;
 }
 
+static int find_id(dev_t dev, ino_t ino)
+{
+	for (int i = 0; i < MAX_CONN; i++) if (g_conn[i].be && g_conn[i].dev == dev && g_conn[i].ino == ino) return i;
+	return -1;
+}
+
 static int find(int fd)
 {
-	for (int i = 0; i < MAX_CONN; i++) if (g_conn[i].be && g_conn[i].fd == fd) return i;
-	return -1;
+	struct stat st;
+	if (fd < 0 || fstat(fd, &st) < 0) return -1;
+	return find_id(st.st_dev, st.st_ino);
 }
 
 bool msm_is_fd(int fd)
@@ -97,7 +128,9 @@ void *msm_map(int fd, uint64_t handle, size_t size)
 	pthread_mutex_lock(&g_lock);
 	for (int k = 0; k < MAX_MAP; k++) {
 		if (!g_map[k].addr) {
-			g_map[k].addr = a; g_map[k].size = size; g_map[k].handle = handle; g_map[k].fd = fd;
+			struct stat st;
+			if (fstat(fd, &st) < 0) { st.st_dev = 0; st.st_ino = 0; }
+			g_map[k].addr = a; g_map[k].size = size; g_map[k].handle = handle; g_map[k].dev = st.st_dev; g_map[k].ino = st.st_ino;
 			pthread_mutex_unlock(&g_lock);
 			return a;
 		}
@@ -114,7 +147,7 @@ int msm_unmap(void *addr, size_t size)
 	pthread_mutex_lock(&g_lock);
 	for (int k = 0; k < MAX_MAP; k++) {
 		if (g_map[k].addr == addr) {
-			int i = find(g_map[k].fd);
+			int i = find_id(g_map[k].dev, g_map[k].ino);
 			void *conn = i >= 0 ? g_conn[i].conn : NULL;
 			const struct msm_backend *be = i >= 0 ? g_conn[i].be : NULL;
 			uint64_t h = g_map[k].handle;
