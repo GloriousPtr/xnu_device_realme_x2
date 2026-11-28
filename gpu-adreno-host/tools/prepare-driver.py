@@ -98,4 +98,24 @@ assert 'f->syncobj' in e
 e = e.replace('f->syncobj', '0u')
 open(p_ex, "w").write(e)
 
+# Breadcrumbs on stderr (the phone's log shows backboardd's stderr as "|backboardd| ..."): where vmg_device_create gets to.
+p_scr = f"{gpu_dir}/driver/vmg_screen.c"
+t = open(p_scr).read()
+def crumb(after, what, expr=None):
+    global t
+    assert t.count(after) == 1, "breadcrumb anchor not unique: " + after[:60]
+    arg = ', ' + expr if expr else ''
+    fmt = ' %p' if expr else ''
+    t = t.replace(after, after + '    fprintf(stderr, "VMG: ' + what + fmt + '\\n"' + arg + ');\n', 1)
+crumb('        dev->screen = fd_drm_screen_create_renderonly(dev->fd, NULL, &config);\n', 'screen', '(void *)dev->screen')
+crumb('    dev->pipe = dev->screen->context_create(dev->screen, NULL, 0);\n', 'context', '(void *)dev->pipe')
+crumb('    info->unified_memory = true;\n', 'info filled')
+crumb('    dev->sampler_default = dev->pipe->create_sampler_state(dev->pipe, &ss);\n', 'sampler', '(void *)dev->sampler_default')
+crumb('    dev->velems_empty = dev->pipe->create_vertex_elements_state(dev->pipe, 0, NULL);\n', 'velems', '(void *)dev->velems_empty')
+crumb('    dev->blend_default = dev->pipe->create_blend_state(dev->pipe, &bs);\n', 'blend', '(void *)dev->blend_default')
+crumb('    dev->dsa_default = dev->pipe->create_depth_stencil_alpha_state(dev->pipe, &dsa);\n', 'dsa', '(void *)dev->dsa_default')
+crumb('        dev->fs_empty = dev->pipe->create_fs_state(dev->pipe, &fs);\n', 'fs_empty', '(void *)dev->fs_empty')
+crumb('    dev->raster_dirty = true;\n', 'device ready')
+open(p_scr, "w").write(t)
+
 print("driver sources prepared")
