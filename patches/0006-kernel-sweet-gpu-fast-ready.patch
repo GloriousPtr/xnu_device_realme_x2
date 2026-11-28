@@ -1,0 +1,121 @@
+--- a/bsd/dev/sweet_gpu.c
++++ b/bsd/dev/sweet_gpu.c
+@@ -259,6 +259,8 @@
+ static vm_offset_t gpu_meas_gcc, gpu_meas_cc, gpu_l1_va;       /* for stage 6 */
+ static uint64_t gpu_l1_pa;
+ static uint32_t gpu_delay_s = SWEET_GPU_DELAY_S;
++static uint32_t gpu_pause_ms = SWEET_GPU_PAUSE_MS;      /* sweetgpupause=MS: 0 for no pause between steps */
++static uint32_t gpu_mon_s = 60;                         /* sweetgpumon=S: length of the 2B.6 / stage 3 monitors */
+ static int gpu_sleep_chan;
+ 
+ void
+@@ -274,8 +276,10 @@
+ void
+ gpu_pause(const char *next)
+ {
+-	printf("SWEET GPU: next: %s (in %u ms)\n", next, SWEET_GPU_PAUSE_MS);
+-	gpu_sleep_ms(SWEET_GPU_PAUSE_MS);
++	printf("SWEET GPU: next: %s (in %u ms)\n", next, gpu_pause_ms);
++	if (gpu_pause_ms) {
++		gpu_sleep_ms(gpu_pause_ms);
++	}
+ }
+ 
+ /* Blob bytes are in RAM; read words without assuming alignment. */
+@@ -1136,7 +1140,7 @@
+ 			gpu_gx_reads(gpu, gmu);
+ 		}
+ 		ok = ok && runs;
+-		for (unsigned s = 10; s <= 60; s += 10) {
++		for (unsigned s = 10; s <= gpu_mon_s; s += 10) {
+ 			gpu_sleep_ms(10000);
+ 			char when[24];
+ 			snprintf(when, sizeof(when), "monitor %u s", s);
+@@ -1188,7 +1192,7 @@
+ 	printf("SWEET GPU:   RBBM_STATUS 0x%08x RBBM_STATUS3 0x%08x (%s)\n", gpu_rd(gpu, REG_A6XX_RBBM_STATUS * 4u), st3,
+ 	    (st3 & A6XX_RBBM_STATUS3_SMMU_STALLED) ? "STALLED on an SMMU fault" : "not stalled");
+ 	ok = ok && !(st3 & A6XX_RBBM_STATUS3_SMMU_STALLED);
+-	for (unsigned s = 10; s <= 30; s += 10) {
++	for (unsigned s = 10; s <= (gpu_mon_s < 30 ? gpu_mon_s : 30); s += 10) {
+ 		gpu_sleep_ms(10000);
+ 		char when[32];
+ 		snprintf(when, sizeof(when), "stage 3 monitor %u s", s);
+@@ -1273,6 +1277,14 @@
+ 	if (gpu_delay_s > 600) {
+ 		gpu_delay_s = SWEET_GPU_DELAY_S;
+ 	}
++	(void)PE_parse_boot_argn("sweetgpupause", &gpu_pause_ms, sizeof(gpu_pause_ms));
++	if (gpu_pause_ms > 60000) {
++		gpu_pause_ms = SWEET_GPU_PAUSE_MS;
++	}
++	(void)PE_parse_boot_argn("sweetgpumon", &gpu_mon_s, sizeof(gpu_mon_s));
++	if (gpu_mon_s > 600) {
++		gpu_mon_s = 60;
++	}
+ 	(void)PE_parse_boot_argn("sweetgmu", &gpu_gmu_stop, sizeof(gpu_gmu_stop));
+ 	if (gpu_gmu_stop < 0 || gpu_gmu_stop > 6) {
+ 		gpu_gmu_stop = 0;
+@@ -1287,7 +1299,7 @@
+ 		gpu_zap_stop = 0;
+ 	}
+ 	(void)PE_parse_boot_argn("sweetsvc", &gpu_svc_stop, sizeof(gpu_svc_stop));
+-	if (gpu_svc_stop < 0 || gpu_svc_stop > 7) {
++	if (gpu_svc_stop < 0 || gpu_svc_stop > 8) {
+ 		gpu_svc_stop = 0;
+ 	}
+ 	thread_t thread;
+--- a/bsd/dev/sweet_gsvc.c
++++ b/bsd/dev/sweet_gsvc.c
+@@ -1524,7 +1524,7 @@
+ 
+ /* 6.7: service ready, then the self-test every 10 s for 60 s */
+ static bool
+-gs_hold(void)
++gs_hold(bool hold)
+ {
+ 	gs_ready = true;
+ 	struct sweet_gsvc_info in;
+@@ -1532,6 +1532,11 @@
+ 	printf("SWEET GSVC: service ready: chip_id 0x%08x gmem_size %#x gmem_base %#x cur %u kHz max %u kHz fence pa %#llx "
+ 	    "window %#llx + %#llx\n", in.chip_id, in.gmem_size, in.gmem_base, in.cur_khz, in.max_khz, in.fence_pa,
+ 	    in.window_base, in.window_size);
++	if (!hold) {
++		/* sweetsvc=7: ready, and nothing else touches the GPU. The hold (sweetsvc=8) counts window pages and
++		 * kills the service on a mismatch, which a real client's buffers would cause. */
++		return true;
++	}
+ 	printf("SWEET GSVC: 6.7 hold: the self-test through the C API every 10 s for 60 s\n");
+ 	bool ok = true;
+ 	for (unsigned s = 10; s <= 60u; s += 10u) {
+@@ -1557,6 +1562,8 @@
+ 	gs_vm = vm == 1;
+ 	gs_l1 = (volatile uint64_t *)l1_va;
+ 	gs_l1_pa = l1_pa;
++	uint32_t tests = 1;     /* sweetsvctests=0 skips the 6.4 self-test and the 6.5 hang-detector test */
++	(void)PE_parse_boot_argn("sweetsvctests", &tests, sizeof(tests));
+ 	int step = 0;
+ 	bool ok = gs_survey();
+ 	if (ok && stop >= 1) {
+@@ -1571,11 +1578,11 @@
+ 		step = 3;
+ 		ok = gs_ibs();
+ 	}
+-	if (ok && stop >= 4) {
++	if (ok && stop >= 4 && tests) {
+ 		step = 4;
+ 		ok = gs_selftest_step();
+ 	}
+-	if (ok && stop >= 5) {
++	if (ok && stop >= 5 && tests) {
+ 		step = 5;
+ 		ok = gs_hang_step();
+ 	}
+@@ -1585,7 +1592,7 @@
+ 	}
+ 	if (ok && stop >= 7) {
+ 		step = 7;
+-		ok = gs_hold();
++		ok = gs_hold(stop >= 8);
+ 	}
+ 	if (!ok) {
+ 		gs_kill("stage 6 at the failure");
