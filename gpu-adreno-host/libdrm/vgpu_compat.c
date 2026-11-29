@@ -53,4 +53,5 @@ __attribute__((constructor)) static void msm_install_crash_handler(void)
 	sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
 	sigaction(SIGSEGV, &sa, NULL);
 	sigaction(SIGBUS, &sa, NULL);
+	sigaction(SIGABRT, &sa, NULL);
 }

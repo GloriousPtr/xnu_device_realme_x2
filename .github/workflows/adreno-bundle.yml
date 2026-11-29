@@ -44,7 +44,8 @@ jobs:
         run: |
           for p in "$MALI/mesa/patches/0001-meson-darwin-libdrm.patch" \
                    "$GITHUB_WORKSPACE/gpu-adreno-host/patches/0001-freedreno-on-darwin.patch" \
-                   "$GITHUB_WORKSPACE/gpu-adreno-host/patches/0002-freedreno-xnu-bo-map.patch"; do
+                   "$GITHUB_WORKSPACE/gpu-adreno-host/patches/0002-freedreno-xnu-bo-map.patch" \
+                   "$GITHUB_WORKSPACE/gpu-adreno-host/patches/0003-freedreno-no-utrace-darwin.patch"; do
             echo "== $p"
             git -C "$SRC" apply --check "$p"
             git -C "$SRC" apply "$p"

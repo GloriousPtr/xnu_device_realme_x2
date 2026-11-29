@@ -1,0 +1,29 @@
+diff --git a/src/gallium/drivers/freedreno/freedreno_context.c b/src/gallium/drivers/freedreno/freedreno_context.c
+index e642299..9975a97 100644
+--- a/src/gallium/drivers/freedreno/freedreno_context.c
++++ b/src/gallium/drivers/freedreno/freedreno_context.c
+@@ -127,8 +127,10 @@ out:
+ 
+    fd_batch_reference(&batch, NULL);
+ 
++#ifndef __APPLE__
+    u_trace_context_process(&ctx->trace_context,
+                            !!(flags & PIPE_FLUSH_END_OF_FRAME));
++#endif
+ 
+    if (FD_DBG(ABORT))
+       assert(pctx->get_device_reset_status(pctx) == PIPE_NO_RESET);
+diff --git a/src/gallium/drivers/freedreno/freedreno_gmem.c b/src/gallium/drivers/freedreno/freedreno_gmem.c
+index 2ee9b0b..f7e0256 100644
+--- a/src/gallium/drivers/freedreno/freedreno_gmem.c
++++ b/src/gallium/drivers/freedreno/freedreno_gmem.c
+@@ -799,7 +799,9 @@ fd_gmem_render_tiles(struct fd_batch *batch)
+ 
+    flush_ring(batch);
+ 
++#ifndef __APPLE__
+    u_trace_flush(&batch->trace, NULL, U_TRACE_FRAME_UNKNOWN, false);
++#endif
+ }
+ 
+ /* Determine a worst-case estimate (ie. assuming we don't eliminate an
