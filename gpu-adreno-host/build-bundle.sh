@@ -100,13 +100,34 @@ log "driver objects"
 MESA_CF=()
 while IFS= read -r l; do [ -n "$l" ] && MESA_CF+=("$l"); done < <(python3 "$HERE/tools/mesa_cflags.py" "$B")
 echo "driver compile flags from Meson: ${#MESA_CF[@]} words"
+[ "${#MESA_CF[@]}" -gt 20 ] || { echo "mesa_cflags.py produced too few flags" >&2; exit 1; }
+
+# The driver's nir.h must agree with libnir: these two offsets are what the library was built with
+# (read from the bundle's disassembly: nir_deref_instr_create stores deref_type at +0x38, nir_def_init is called at +0x20).
+cat > "$OUT/layout_check.c" <<'EOT'
+#include <stddef.h>
+#include "nir.h"
+_Static_assert(offsetof(nir_deref_instr, def) == 0x20, "driver's nir.h disagrees with libnir: nir_deref_instr.def");
+_Static_assert(offsetof(nir_deref_instr, deref_type) == 0x38, "driver's nir.h disagrees with libnir: nir_deref_instr.deref_type");
+int layout_check;
+EOT
+$CC $TARGET -std=gnu11 -fsyntax-only "${MESA_CF[@]}" "$OUT/layout_check.c"
+
+I="$SRC"
+CF="-DNDEBUG -D__APPLE__ -include dlfcn.h
+ -I$I/include -I$I/src -I$B/src -I$B/include
+ -I$I/src/gallium/include -I$I/src/gallium/auxiliary -I$B/src/gallium/auxiliary
+ -I$I/src/gallium/drivers -I$I/src/gallium/winsys
+ -I$I/src/compiler -I$B/src/compiler -I$I/src/compiler/nir -I$B/src/compiler/nir
+ -I$I/src/freedreno -I$B/src/freedreno -I$I/src/freedreno/common -I$B/src/freedreno/registers"
+
 for f in vmg_air vmg_screen vmg_exec vmg_bounds; do
-  $CC $TARGET -std=gnu11 -O2 -g -DVMG_HAVE_LLVMPIPE=0 -DUTIL_ARCH_LITTLE_ENDIAN=1 -DUTIL_ARCH_BIG_ENDIAN=0 "${MESA_CF[@]}" -I"$MALI/driver" -I"$MALI/driver/isa" -c "$MALI/driver/$f.c" -o "$OBJ/$f.o"
+  $CC $TARGET -std=gnu11 -O2 -g -DVMG_HAVE_LLVMPIPE=0 -DUTIL_ARCH_LITTLE_ENDIAN=1 -DUTIL_ARCH_BIG_ENDIAN=0 "${MESA_CF[@]}" $CF -I"$MALI/driver" -I"$MALI/driver/isa" -c "$MALI/driver/$f.c" -o "$OBJ/$f.o"
 done
 for f in "$MALI"/driver/isa/*.c; do
-  $CC $TARGET -std=gnu11 -O2 -g -DVMG_HAVE_LLVMPIPE=0 -DUTIL_ARCH_LITTLE_ENDIAN=1 -DUTIL_ARCH_BIG_ENDIAN=0 "${MESA_CF[@]}" -I"$MALI/driver" -I"$MALI/driver/isa" -c "$f" -o "$OBJ/isa_$(basename "${f%.c}").o"
+  $CC $TARGET -std=gnu11 -O2 -g -DVMG_HAVE_LLVMPIPE=0 -DUTIL_ARCH_LITTLE_ENDIAN=1 -DUTIL_ARCH_BIG_ENDIAN=0 "${MESA_CF[@]}" $CF -I"$MALI/driver" -I"$MALI/driver/isa" -c "$f" -o "$OBJ/isa_$(basename "${f%.c}").o"
 done
-$CC $TARGET -fobjc-arc -O2 -g -DVMG_HAVE_LLVMPIPE=0 -DUTIL_ARCH_LITTLE_ENDIAN=1 -DUTIL_ARCH_BIG_ENDIAN=0 "${MESA_CF[@]}" -c "$MALI/driver/vmg_formats.m" -o "$OBJ/vmg_formats.o"
+$CC $TARGET -fobjc-arc -O2 -g -DVMG_HAVE_LLVMPIPE=0 -DUTIL_ARCH_LITTLE_ENDIAN=1 -DUTIL_ARCH_BIG_ENDIAN=0 "${MESA_CF[@]}" $CF -c "$MALI/driver/vmg_formats.m" -o "$OBJ/vmg_formats.o"
 $CC $TARGET -O2 -g -Wall -Wno-unused-parameter $DRMCF -c "$HERE/libdrm/vgpu_compat.c" -o "$OBJ/vgpu_compat.o"
 
 log "link bundle"
