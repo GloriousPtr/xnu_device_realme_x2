@@ -136,10 +136,10 @@ open(p_air, "w").write(t)
 mesa_dir = os.environ.get("SRC", "external/mesa")
 p_ir3_cache = f"{mesa_dir}/src/freedreno/ir3/ir3_disk_cache.c"
 c = open(p_ir3_cache).read()
-assert "assert(note && build_id_len == BUILD_ID_EXPECTED_HASH_LENGTH);" in c
+assert "unsigned build_id_len = build_id_length(note);" in c
 c = c.replace(
-    "assert(note && build_id_len == BUILD_ID_EXPECTED_HASH_LENGTH);",
-    "if (!note || build_id_len != BUILD_ID_EXPECTED_HASH_LENGTH) return;",
+    "unsigned build_id_len = build_id_length(note);",
+    "if (!note) return;\n   unsigned build_id_len = build_id_length(note);",
     1,
 )
 open(p_ir3_cache, "w").write(c)
