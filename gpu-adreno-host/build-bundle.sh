@@ -171,6 +171,7 @@ test "${PIPESTATUS[0]}" -eq 0
 sed "s/BUILD_VERSION/$(date +%Y%m%d.%H%M)/" "$MALI/ios/Info.plist" > "$BUNDLE/Info.plist"
 xcrun --sdk iphoneos nm -n "$BUNDLE/MappleMTLDriver" > "$OUT/dist/symbols.txt" || true
 rm -rf "$BUNDLE/MappleMTLDriver.dSYM"
+rm -rf "$BUNDLE/_CodeSignature"
 codesign -s - -f "$BUNDLE/MappleMTLDriver"
 
 # the probe that checks the bundle on the phone (ios/mkuserdata.sh copies tests/ next to it)
