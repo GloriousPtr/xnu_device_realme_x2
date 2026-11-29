@@ -30,7 +30,7 @@ s = re.sub(
         }
         static const driOptionDescription freedreno_driconf[] = {
             DRI_CONF_SECTION_MISCELLANEOUS
-                DRI_CONF_HEAP_MEMORY_PERCENT(0)
+                DRI_CONF_HEAP_MEMORY_PERCENT(0.0f)
                 DRI_CONF_DISABLE_CONSERVATIVE_LRZ(false)
                 DRI_CONF_DISABLE_EXPLICIT_SYNC_HEURISTIC(false)
             DRI_CONF_SECTION_END
