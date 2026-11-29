@@ -133,6 +133,19 @@ assert t.count(a) == 1
 t = t.replace(a, a + '    fprintf(stderr, "VMG: translate options %p shader %p impl %p cursor %d/%p\\n", (const void *)options, (void *)t.s, (void *)t.impl, (int)t.b.cursor.option, (void *)t.b.cursor.block);\n', 1)
 open(p_air, "w").write(t)
 
+t = open(p_air).read()
+anchor = "        nir_shader_gather_info(s, nir_shader_get_entrypoint(s));\n"
+assert t.count(anchor) == 1
+lower_io = (
+    "        nir_assign_io_var_locations(s, nir_var_shader_in, &s->num_inputs, s->info.stage);\n"
+    "        nir_assign_io_var_locations(s, nir_var_shader_out, &s->num_outputs, s->info.stage);\n"
+    "        NIR_PASS(_, s, nir_lower_io, nir_var_shader_in | nir_var_shader_out,\n"
+    "                 glsl_type_size, nir_lower_io_lower_64bit_to_32);\n"
+)
+t = t.replace(anchor, lower_io + anchor, 1)
+open(p_air, "w").write(t)
+
+
 mesa_dir = os.environ.get("SRC", "external/mesa")
 p_ir3_cache = f"{mesa_dir}/src/freedreno/ir3/ir3_disk_cache.c"
 c = open(p_ir3_cache).read()
