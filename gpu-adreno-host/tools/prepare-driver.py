@@ -98,14 +98,6 @@ assert 'f->syncobj' in e
 e = e.replace('f->syncobj', '0u')
 open(p_ex, "w").write(e)
 
-# Update vmg_air.c: initialize nir_builder cursor before declare_inputs()
-p_air = f"{gpu_dir}/driver/vmg_air.c"
-a = open(p_air).read()
-anchor = "t.impl->structured = false;"
-assert anchor in a, "anchor not found in vmg_air.c"
-a = a.replace(anchor, anchor + "t.b.cursor = nir_after_block(nir_start_block(t.impl));", 1)
-open(p_air, "w").write(a)
-
 # Breadcrumbs on stderr (the phone's log shows backboardd's stderr as "|backboardd| ..."): where vmg_device_create gets to.
 p_scr = f"{gpu_dir}/driver/vmg_screen.c"
 t = open(p_scr).read()
@@ -125,5 +117,20 @@ crumb('    dev->dsa_default = dev->pipe->create_depth_stencil_alpha_state(dev->p
 crumb('        dev->fs_empty = dev->pipe->create_fs_state(dev->pipe, &fs);\n', 'fs_empty', '(void *)dev->fs_empty')
 crumb('    dev->raster_dirty = true;\n', 'device ready, vmg_device_create at', '(void *)vmg_device_create')
 open(p_scr, "w").write(t)
+
+# Where do the NIR compiler options come from? The translator takes screen->nir_options[stage] (filled by Panfrost);
+# if freedreno leaves them NULL, the first NIR build call after nir_builder_init_simple_shader dereferences NULL.
+t = open(p_scr).read()
+a = '    fprintf(stderr, "VMG: screen %p\\n", (void *)dev->screen);\n'
+assert t.count(a) == 1
+t = t.replace(a, a + '    fprintf(stderr, "VMG: nir_options VS %p FS %p CS %p\\n", (void *)dev->screen->nir_options[MESA_SHADER_VERTEX], (void *)dev->screen->nir_options[MESA_SHADER_FRAGMENT], (void *)dev->screen->nir_options[MESA_SHADER_COMPUTE]);\n', 1)
+open(p_scr, "w").write(t)
+
+p_air = f"{gpu_dir}/driver/vmg_air.c"
+t = open(p_air).read()
+a = '    t.impl->structured = false;\n'
+assert t.count(a) == 1
+t = t.replace(a, a + '    fprintf(stderr, "VMG: translate options %p shader %p impl %p cursor %d/%p\\n", (const void *)options, (void *)t.s, (void *)t.impl, (int)t.b.cursor.option, (void *)t.b.cursor.block);\n', 1)
+open(p_air, "w").write(t)
 
 print("driver sources prepared")
