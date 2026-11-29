@@ -133,4 +133,14 @@ assert t.count(a) == 1
 t = t.replace(a, a + '    fprintf(stderr, "VMG: translate options %p shader %p impl %p cursor %d/%p\\n", (const void *)options, (void *)t.s, (void *)t.impl, (int)t.b.cursor.option, (void *)t.b.cursor.block);\n', 1)
 open(p_air, "w").write(t)
 
+p_ir3_cache = f"{mesa_dir}/src/freedreno/ir3/ir3_disk_cache.c"
+c = open(p_ir3_cache).read()
+assert "assert(note && build_id_len == BUILD_ID_EXPECTED_HASH_LENGTH);" in c
+c = c.replace(
+    "assert(note && build_id_len == BUILD_ID_EXPECTED_HASH_LENGTH);",
+    "if (!note || build_id_len != BUILD_ID_EXPECTED_HASH_LENGTH) return;",
+    1,
+)
+open(p_ir3_cache, "w").write(c)
+
 print("driver sources prepared")
