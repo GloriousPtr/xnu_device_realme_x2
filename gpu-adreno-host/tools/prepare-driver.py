@@ -133,18 +133,46 @@ assert t.count(a) == 1
 t = t.replace(a, a + '    fprintf(stderr, "VMG: translate options %p shader %p impl %p cursor %d/%p\\n", (const void *)options, (void *)t.s, (void *)t.impl, (int)t.b.cursor.option, (void *)t.b.cursor.block);\n', 1)
 open(p_air, "w").write(t)
 
-t = open(p_air).read()
-anchor = "        nir_shader_gather_info(s, nir_shader_get_entrypoint(s));\n"
-assert t.count(anchor) == 1
-lower_io = (
-    "        nir_assign_io_var_locations(s, nir_var_shader_in, &s->num_inputs, s->info.stage);\n"
-    "        nir_assign_io_var_locations(s, nir_var_shader_out, &s->num_outputs, s->info.stage);\n"
-    "        NIR_PASS(_, s, nir_lower_io, nir_var_shader_in | nir_var_shader_out,\n"
-    "                 glsl_type_size, nir_lower_io_lower_64bit_to_32);\n"
-)
-t = t.replace(anchor, lower_io + anchor, 1)
-open(p_air, "w").write(t)
+# I/O locations must be assigned BEFORE screen->finalize_nir: freedreno's finalize (ir3_finalize_nir) lowers I/O with the
+# driver_locations of that moment, so compacting them afterwards leaves the lowered intrinsics with stale bases
+# ("failed assert: idx < ctx->ninputs"). Panfrost's finalize does not lower I/O, so the Mali tree never noticed.
+t = open(p_scr).read()
+start = t.index("    // Compact driver locations for varyings and fragment outputs")
+end_marker = """    if (nir->info.stage == MESA_SHADER_FRAGMENT) {
+        nir_assign_io_var_locations(nir, nir_var_shader_in);
+        nir_assign_io_var_locations(nir, nir_var_shader_out);
+    }
+"""
+end = t.index(end_marker, start) + len(end_marker)
+block = t[start:end]
+t = t[:start] + t[end:]
+block += """    if (nir->info.stage == MESA_SHADER_VERTEX) {   // vertex inputs keep the attribute index: count them for ir3
+        unsigned vs_in = 0;
+        nir_foreach_shader_in_variable(var, nir)
+            vs_in = MAX2(vs_in, var->data.driver_location + glsl_count_attribute_slots(var->type, true));
+        nir->num_inputs = MAX2(nir->num_inputs, vs_in);
+    }
+"""
+fin = "    if (dev->screen->finalize_nir) dev->screen->finalize_nir(dev->screen, nir, true);\n    vmg_shader *sh = calloc(1, sizeof *sh);\n"
+assert t.count(fin) == 1, "finalize_nir anchor in vmg_shader_create"
+t = t.replace(fin, block + fin, 1)
+# the fragment variant works on lowered I/O: keep the cloned counts (compacting here would only renumber the variables)
+va = "    nir_remove_dead_variables(nir, nir_var_shader_out, NULL);\n    nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));\n    nir_assign_io_var_locations(nir, nir_var_shader_out);\n"
+assert t.count(va) == 1, "fragment_variant anchor"
+t = t.replace(va, "    nir_remove_dead_variables(nir, nir_var_shader_out, NULL);\n    nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));\n", 1)
+open(p_scr, "w").write(t)
 
+e = open(p_ex).read()
+old = """    if (dev->screen->finalize_nir) dev->screen->finalize_nir(dev->screen, s, true);
+    nir_assign_io_var_locations(s, nir_var_shader_in);
+    nir_assign_io_var_locations(s, nir_var_shader_out);
+"""
+assert e.count(old) == 1, "vmg_exec finalize/assign anchor"
+e = e.replace(old, """    nir_assign_io_var_locations(s, nir_var_shader_in);
+    nir_assign_io_var_locations(s, nir_var_shader_out);
+    if (dev->screen->finalize_nir) dev->screen->finalize_nir(dev->screen, s, true);
+""", 1)
+open(p_ex, "w").write(e)
 
 mesa_dir = os.environ.get("SRC", "external/mesa")
 p_ir3_cache = f"{mesa_dir}/src/freedreno/ir3/ir3_disk_cache.c"
