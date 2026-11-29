@@ -49,15 +49,21 @@ arch_flags = ['-arch', 'arm64', '-isysroot', sdk, '-mios-version-min=16.0']
 [binaries]
 c = ['xcrun', '--sdk', 'iphoneos', 'clang']
 cpp = ['xcrun', '--sdk', 'iphoneos', 'clang++']
+objc = ['xcrun', '--sdk', 'iphoneos', 'clang']
+objcpp = ['xcrun', '--sdk', 'iphoneos', 'clang++']
 ar = ['xcrun', '--sdk', 'iphoneos', 'ar']
 strip = ['xcrun', '--sdk', 'iphoneos', 'strip']
 pkg-config = '$(command -v pkg-config)'
 
 [built-in options]
-c_args = arch_flags + ['-target', 'arm64-apple-ios16.0', '-g0', '-include', 'dlfcn.h']
+c_args = arch_flags + ['-target', 'arm64-apple-ios16.0', '-g0', '-include', 'dlfcn.h', '-DUTIL_ARCH_LITTLE_ENDIAN=1', '-DUTIL_ARCH_BIG_ENDIAN=0']
 cpp_args = arch_flags + ['-target', 'arm64-apple-ios16.0', '-g0']
+objc_args = arch_flags + ['-target', 'arm64-apple-ios16.0', '-g0']
+objcpp_args = arch_flags + ['-target', 'arm64-apple-ios16.0', '-g0']
 c_link_args = arch_flags + ['-target', 'arm64-apple-ios16.0']
 cpp_link_args = arch_flags + ['-target', 'arm64-apple-ios16.0']
+objc_link_args = arch_flags + ['-target', 'arm64-apple-ios16.0']
+objcpp_link_args = arch_flags + ['-target', 'arm64-apple-ios16.0']
 default_library = 'static'
 buildtype = 'release'
 
@@ -95,12 +101,12 @@ MESA_CF=()
 while IFS= read -r l; do [ -n "$l" ] && MESA_CF+=("$l"); done < <(python3 "$HERE/tools/mesa_cflags.py" "$B")
 echo "driver compile flags from Meson: ${#MESA_CF[@]} words"
 for f in vmg_air vmg_screen vmg_exec vmg_bounds; do
-  $CC $TARGET -std=gnu11 -O2 -g -DVMG_HAVE_LLVMPIPE=0 "${MESA_CF[@]}" -I"$MALI/driver" -I"$MALI/driver/isa" -c "$MALI/driver/$f.c" -o "$OBJ/$f.o"
+  $CC $TARGET -std=gnu11 -O2 -g -DVMG_HAVE_LLVMPIPE=0 -DUTIL_ARCH_LITTLE_ENDIAN=1 -DUTIL_ARCH_BIG_ENDIAN=0 "${MESA_CF[@]}" -I"$MALI/driver" -I"$MALI/driver/isa" -c "$MALI/driver/$f.c" -o "$OBJ/$f.o"
 done
 for f in "$MALI"/driver/isa/*.c; do
-  $CC $TARGET -std=gnu11 -O2 -g -DVMG_HAVE_LLVMPIPE=0 "${MESA_CF[@]}" -I"$MALI/driver" -I"$MALI/driver/isa" -c "$f" -o "$OBJ/isa_$(basename "${f%.c}").o"
+  $CC $TARGET -std=gnu11 -O2 -g -DVMG_HAVE_LLVMPIPE=0 -DUTIL_ARCH_LITTLE_ENDIAN=1 -DUTIL_ARCH_BIG_ENDIAN=0 "${MESA_CF[@]}" -I"$MALI/driver" -I"$MALI/driver/isa" -c "$f" -o "$OBJ/isa_$(basename "${f%.c}").o"
 done
-$CC $TARGET -fobjc-arc -O2 -g -DVMG_HAVE_LLVMPIPE=0 "${MESA_CF[@]}" -c "$MALI/driver/vmg_formats.m" -o "$OBJ/vmg_formats.o"
+$CC $TARGET -fobjc-arc -O2 -g -DVMG_HAVE_LLVMPIPE=0 -DUTIL_ARCH_LITTLE_ENDIAN=1 -DUTIL_ARCH_BIG_ENDIAN=0 "${MESA_CF[@]}" -c "$MALI/driver/vmg_formats.m" -o "$OBJ/vmg_formats.o"
 $CC $TARGET -O2 -g -Wall -Wno-unused-parameter $DRMCF -c "$HERE/libdrm/vgpu_compat.c" -o "$OBJ/vgpu_compat.o"
 
 log "link bundle"
