@@ -175,14 +175,14 @@ e = e.replace(old, """    nir_assign_io_var_locations(s, nir_var_shader_in);
 open(p_ex, "w").write(e)
 
 mesa_dir = os.environ.get("SRC", "external/mesa")
+# ir3's shader disk cache keys itself on the GNU build-id of the library (it asserts a 20-byte SHA1). A Mach-O image has an
+# LC_UUID of another length, or none: the assertion aborted backboardd inside the freedreno screen. No cache on this
+# platform; with compiler->disk_cache NULL the rest of ir3 compiles every variant (the same state as IR3_SHADER_DEBUG=nocache).
 p_ir3_cache = f"{mesa_dir}/src/freedreno/ir3/ir3_disk_cache.c"
 c = open(p_ir3_cache).read()
-assert "unsigned build_id_len = build_id_length(note);" in c
-c = c.replace(
-    "unsigned build_id_len = build_id_length(note);",
-    "if (!note) return;\n   unsigned build_id_len = build_id_length(note);",
-    1,
-)
+m = re.search(r"void\s+ir3_disk_cache_init\(struct ir3_compiler \*compiler\)\s*\{", c)
+assert m, "ir3_disk_cache_init not found in ir3_disk_cache.c"
+c = c[:m.end()] + "\n   /* MAPPLE: no shader cache (no GNU build-id on Mach-O) */\n   return;\n" + c[m.end():]
 open(p_ir3_cache, "w").write(c)
 
 print("driver sources prepared")
