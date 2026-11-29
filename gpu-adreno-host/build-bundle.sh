@@ -81,7 +81,7 @@ endian = 'little'
 EOT
 
 log "configure Mesa"
-meson setup "$B" "$SRC" --cross-file "$OUT/ios-arm64.ini" -Db_ndebug=true \
+meson setup "$B" "$SRC" --cross-file "$OUT/ios-arm64.ini" -Db_ndebug=false \
   -Dplatforms= -Dgallium-drivers=freedreno -Dvulkan-drivers= -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Degl=disabled \
   -Dglx=disabled -Dgbm=disabled -Dllvm=disabled -Ddraw-use-llvm=false -Dexpat=disabled -Dvalgrind=disabled \
   -Dlibunwind=disabled -Dlmsensors=disabled -Dbuild-tests=false -Dtools= -Dvideo-codecs= -Dgallium-va=disabled -Dperfetto=false \
@@ -102,24 +102,54 @@ while IFS= read -r l; do [ -n "$l" ] && MESA_CF+=("$l"); done < <(python3 "$HERE
 echo "driver compile flags from Meson: ${#MESA_CF[@]} words"
 [ "${#MESA_CF[@]}" -gt 20 ] || { echo "mesa_cflags.py produced too few flags" >&2; exit 1; }
 
-# The driver's nir.h must agree with libnir: these two offsets are what the library was built with
-# (read from the bundle's disassembly: nir_deref_instr_create stores deref_type at +0x38, nir_def_init is called at +0x20).
 cat > "$OUT/layout_check.c" <<'EOT'
 #include <stddef.h>
 #include "nir.h"
-_Static_assert(offsetof(nir_deref_instr, def) == 0x20, "driver's nir.h disagrees with libnir: nir_deref_instr.def");
-_Static_assert(offsetof(nir_deref_instr, deref_type) == 0x38, "driver's nir.h disagrees with libnir: nir_deref_instr.deref_type");
-int layout_check;
+#include "nir_builder.h"
+
+#define EMIT(name, val) \
+  __attribute__((used)) const size_t check_##name = (val)
+
+EMIT(sizeof_nir_builder, sizeof(nir_builder));
+EMIT(offsetof_nir_builder_cursor, offsetof(nir_builder, cursor));
+EMIT(offsetof_nir_builder_shader, offsetof(nir_builder, shader));
+EMIT(offsetof_nir_builder_impl, offsetof(nir_builder, impl));
+
+EMIT(sizeof_nir_shader, sizeof(nir_shader));
+EMIT(offsetof_nir_shader_info, offsetof(nir_shader, info));
+
+EMIT(sizeof_nir_function_impl, sizeof(nir_function_impl));
+EMIT(offsetof_nir_function_impl_body, offsetof(nir_function_impl, body));
+
+EMIT(sizeof_nir_instr, sizeof(nir_instr));
+EMIT(offsetof_nir_instr_block, offsetof(nir_instr, block));
+
+EMIT(sizeof_nir_deref_instr, sizeof(nir_deref_instr));
+EMIT(offsetof_nir_deref_instr_def, offsetof(nir_deref_instr, def));
+EMIT(offsetof_nir_deref_instr_deref_type, offsetof(nir_deref_instr, deref_type));
+
+EMIT(sizeof_nir_variable, sizeof(nir_variable));
+EMIT(sizeof_nir_cursor, sizeof(nir_cursor));
 EOT
-$CC $TARGET -std=gnu11 -fsyntax-only "${MESA_CF[@]}" "$OUT/layout_check.c"
 
 I="$SRC"
-CF="-DNDEBUG -D__APPLE__ -include dlfcn.h
+CF="-D__APPLE__ -include dlfcn.h
  -I$I/include -I$I/src -I$B/src -I$B/include
  -I$I/src/gallium/include -I$I/src/gallium/auxiliary -I$B/src/gallium/auxiliary
  -I$I/src/gallium/drivers -I$I/src/gallium/winsys
  -I$I/src/compiler -I$B/src/compiler -I$I/src/compiler/nir -I$B/src/compiler/nir
  -I$I/src/freedreno -I$B/src/freedreno -I$I/src/freedreno/common -I$B/src/freedreno/registers"
+
+$CC $TARGET -std=gnu11 -O0 -S "${MESA_CF[@]}" "$OUT/layout_check.c" -o "$OUT/layout_mesa.s"
+$CC $TARGET -std=gnu11 -O0 -S -DVMG_HAVE_LLVMPIPE=0 -DUTIL_ARCH_LITTLE_ENDIAN=1 -DUTIL_ARCH_BIG_ENDIAN=0 "${MESA_CF[@]}" $CF "$OUT/layout_check.c" -o "$OUT/layout_driver.s"
+
+diff -u <(grep -E 'check_|\.quad|\.xword' "$OUT/layout_mesa.s") \
+        <(grep -E 'check_|\.quad|\.xword' "$OUT/layout_driver.s") || {
+  echo "ERROR: NIR struct layout mismatch between Mesa flags and driver flags!" >&2
+  exit 1
+}
+echo "NIR struct layout check PASSED"
+
 
 for f in vmg_air vmg_screen vmg_exec vmg_bounds; do
   $CC $TARGET -std=gnu11 -O2 -g -DVMG_HAVE_LLVMPIPE=0 -DUTIL_ARCH_LITTLE_ENDIAN=1 -DUTIL_ARCH_BIG_ENDIAN=0 "${MESA_CF[@]}" $CF -I"$MALI/driver" -I"$MALI/driver/isa" -c "$MALI/driver/$f.c" -o "$OBJ/$f.o"
