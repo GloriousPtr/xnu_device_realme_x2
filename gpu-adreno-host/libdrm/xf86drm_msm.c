@@ -54,6 +54,7 @@ int drmGetCap(int fd, uint64_t capability, uint64_t *value)
 	switch (capability) {
 	case DRM_CAP_PRIME:
 		*value = DRM_PRIME_CAP_IMPORT;
+		return 0;
 	case DRM_CAP_SYNCOBJ:
 	case DRM_CAP_SYNCOBJ_TIMELINE:
 		*value = 0;
