@@ -1,0 +1,21 @@
+diff --git a/bsd/dev/sweet_cp.c b/bsd/dev/sweet_cp.c
+index ca27706..89f6799 100644
+--- a/bsd/dev/sweet_cp.c
++++ b/bsd/dev/sweet_cp.c
+@@ -161,11 +161,11 @@ static const struct {
+ 	{ "CP_AHB_CNTL", REG_A6XX_CP_AHB_CNTL, 0x1u, false },
+ 	{ "RBBM_PERFCTR_CNTL", REG_A6XX_RBBM_PERFCTR_CNTL, 0x1u, false },
+ 	{ "CP_PERFCTR_CP_SEL0", REG_A6XX_CP_PERFCTR_CP_SEL0, 0, false },     /* PERF_CP_ALWAYS_COUNT */
+-	/* UBWC (sm7150: UBWC 2.0, highest bank bit 14): hbb_lo 1, everything else 0 */
+-	{ "RB_NC_MODE_CNTL", REG_A6XX_RB_NC_MODE_CNTL, 0x2u, false },
+-	{ "TPL1_NC_MODE_CNTL", REG_A6XX_TPL1_NC_MODE_CNTL, 0x2u, false },
+-	{ "SP_NC_MODE_CNTL", REG_A6XX_SP_NC_MODE_CNTL, 0x2u, false },
+-	{ "UCHE_MODE_CNTL", REG_A6XX_UCHE_MODE_CNTL, 0x00200000u, false },
++	/* UBWC (sm7150: UBWC 2.0, highest bank bit 15): hbb_lo = 2 (0x4 in *_NC_MODE_CNTL, 2 << 21 in UCHE_MODE_CNTL) */
++	{ "RB_NC_MODE_CNTL", REG_A6XX_RB_NC_MODE_CNTL, 0x4u, false },
++	{ "TPL1_NC_MODE_CNTL", REG_A6XX_TPL1_NC_MODE_CNTL, 0x4u, false },
++	{ "SP_NC_MODE_CNTL", REG_A6XX_SP_NC_MODE_CNTL, 0x4u, false },
++	{ "UCHE_MODE_CNTL", REG_A6XX_UCHE_MODE_CNTL, 0x00400000u, false },
+ 	{ "RBBM_NC_MODE_CNTL", REG_A6XX_RBBM_NC_MODE_CNTL, 0, false },
+ 	{ "RBBM_INTERFACE_HANG_INT_CNTL", REG_A6XX_RBBM_INTERFACE_HANG_INT_CNTL, 0x401fffffu, false },
+ 	{ "UCHE_CLIENT_PF", REG_A6XX_UCHE_CLIENT_PF, 0x81u, false },
