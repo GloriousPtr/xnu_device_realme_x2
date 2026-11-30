@@ -1,0 +1,40 @@
+diff --git a/bsd/dev/sweet_gsvc.c b/bsd/dev/sweet_gsvc.c
+index 6bd5955..9999ef1 100644
+--- a/bsd/dev/sweet_gsvc.c
++++ b/bsd/dev/sweet_gsvc.c
+@@ -1181,6 +1181,9 @@ sweet_gsvc_bo_import_pages(const uint64_t *pa, uint32_t npages, uint32_t *handle
+ 	for (uint32_t i = 0; i < npages; ++i) {
+ 		gs_win_map((uint32_t)page + i, pa[i]);
+ 	}
++	for (uint32_t i = 0; i < npages; ++i) {
++		flush_dcache64((addr64_t)pa[i], GS_PAGE, TRUE);
++	}
+ 	bool tlb = gs_tlbi("bo import");
+ 	gs_bo_tab[h] = (struct gs_bo){ .used = true, .owned = false, .va = 0, .pa = pa[0], .size = npages * GS_PAGE,
+ 		                    .page = (uint32_t)page };
+@@ -1226,11 +1229,21 @@ sweet_gsvc_bo_sync(uint32_t handle)
+ {
+ 	lck_mtx_lock(&gs_lock);
+ 	struct gs_bo *bo = gs_bo_get(handle);
+-	if (bo && bo->owned) {
+-		if (gs_vm) {
+-			flush_dcache64((addr64_t)bo->va, bo->size, FALSE);      /* scattered pages: by the kernel address */
++	if (bo) {
++		if (bo->owned) {
++			if (gs_vm) {
++				flush_dcache64((addr64_t)bo->va, bo->size, FALSE);      /* scattered pages: by the kernel address */
++			} else {
++				flush_dcache64((addr64_t)bo->pa, bo->size, TRUE);
++			}
+ 		} else {
+-			flush_dcache64((addr64_t)bo->pa, bo->size, TRUE);
++			uint32_t npages = bo->size / GS_PAGE;
++			for (uint32_t i = 0; i < npages; ++i) {
++				uint64_t pa = gs_l3[bo->page + i] & GS_PTE_ADDR_MASK;
++				if (pa) {
++					flush_dcache64((addr64_t)pa, GS_PAGE, TRUE);
++				}
++			}
+ 		}
+ 	}
+ 	lck_mtx_unlock(&gs_lock);
