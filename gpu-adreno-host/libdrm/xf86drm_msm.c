@@ -53,6 +53,7 @@ int drmGetCap(int fd, uint64_t capability, uint64_t *value)
 	if (!msm_is_fd(fd)) return -EBADF;
 	switch (capability) {
 	case DRM_CAP_PRIME:
+		*value = DRM_PRIME_CAP_IMPORT;
 	case DRM_CAP_SYNCOBJ:
 	case DRM_CAP_SYNCOBJ_TIMELINE:
 		*value = 0;
@@ -96,7 +97,22 @@ int drmMap(int fd, drm_handle_t handle, drmSize size, drmAddressPtr address)
 int drmUnmap(drmAddress address, drmSize size) { return msm_unmap(address, size); }
 
 int drmPrimeHandleToFD(int fd, uint32_t handle, uint32_t flags, int *prime_fd) { (void)fd; (void)handle; (void)flags; (void)prime_fd; return -ENOSYS; }
-int drmPrimeFDToHandle(int fd, int prime_fd, uint32_t *handle) { (void)fd; (void)prime_fd; (void)handle; return -ENOSYS; }
+#define VMG_SURF_FD_TAG 0x40000000
+
+int drmPrimeFDToHandle(int fd, int prime_fd, uint32_t *handle)
+{
+	if (!msm_is_fd(fd) || !handle) { errno = EINVAL; return -1; }
+	if (prime_fd < 0 || !(prime_fd & VMG_SURF_FD_TAG)) { errno = ENOSYS; return -1; }
+	struct msm_import_iosurface im = {
+		.surface_id = (uint32_t)prime_fd & 0x00ffffffu,
+		.plane      = ((uint32_t)prime_fd >> 24) & 0xfu,
+	};
+	int r = msm_call(fd, MSM_SEL_IMPORT_IOSURFACE, &im, sizeof im, &im, sizeof im);
+	if (r) { errno = -r; return -1; }
+	*handle = im.handle;
+	return 0;
+}
+
 int drmSyncobjDestroy(int fd, uint32_t handle) { (void)fd; (void)handle; return -ENOSYS; }
 int drmSyncobjFDToHandle(int fd, int obj_fd, uint32_t *handle) { (void)fd; (void)obj_fd; (void)handle; return -ENOSYS; }
 int drmSyncobjImportSyncFile(int fd, uint32_t handle, int sync_file_fd) { (void)fd; (void)handle; (void)sync_file_fd; return -ENOSYS; }

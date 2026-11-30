@@ -25,10 +25,22 @@ int drmSurfacePromiseXNU(int fd, const uint32_t *surface_ids, uint32_t count, ui
 int drmSyncobjCopyXNU(int fd, uint32_t dst, uint32_t src) { (void)fd; (void)dst; (void)src; return -ENOSYS; }
 int drmSyncobjReleaseXNU(int fd, uint32_t handle) { (void)fd; (void)handle; return -ENOSYS; }
 
-// IOSurface import is not implemented in the msm client yet: -1 makes the driver fall back to its copy paths.
-int vmg_drm_surface_fd(int device_fd, uint32_t surface_id, unsigned plane) { (void)device_fd; (void)surface_id; (void)plane; return -1; }
+#define VMG_SURF_FD_TAG 0x40000000
+
+int vmg_drm_surface_fd(int device_fd, uint32_t surface_id, unsigned plane)
+{
+	(void)device_fd;
+	if (!surface_id || surface_id > 0x00ffffffu || plane > 15u) return -1;
+	return (int)(VMG_SURF_FD_TAG | ((plane & 0xfu) << 24) | (surface_id & 0x00ffffffu));
+}
+
 int vmg_drm_bo_fd(int device_fd, uint32_t handle) { (void)device_fd; (void)handle; return -1; }
-void vmg_drm_surface_fd_close(int fd) { if (fd >= 0) close(fd); }
+
+void vmg_drm_surface_fd_close(int fd)
+{
+	if (fd >= 0 && !(fd & VMG_SURF_FD_TAG)) close(fd);
+}
+
 
 // Debug aid: a backtrace with symbol names on stderr (backboardd'"'"'s stderr is in the phone'"'"'s log) when the driver crashes.
 // Then the default action runs, so ReportCrash and the kernel'"'"'s CRASH lines still happen. Remove once the crash is found.

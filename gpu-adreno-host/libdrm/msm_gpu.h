@@ -16,12 +16,24 @@ extern "C" {
 #define MSM_SELECTOR_BASE 0x40u            // selector = this + the msm command index (DRM_MSM_x)
 #define MSM_SEL_INFO      0x70u
 #define MSM_SEL_GEM_CLOSE 0x72u
+#define MSM_SEL_IMPORT_IOSURFACE 0x73u
 #define MSM_ABI           1u
 
 // MSM_SEL_INFO's output (the kernel's struct sweet_gpu_abi_info)
 struct msm_info {
 	uint32_t abi, chip_id, gmem_size, gmem_base;
 	uint64_t va_base, va_size;
+};
+
+struct msm_import_iosurface {
+	uint32_t surface_id;
+	uint32_t plane;
+	uint32_t handle;
+	uint32_t bytes_per_row;
+	uint32_t width;
+	uint32_t height;
+	uint64_t offset;
+	uint64_t size;
 };
 
 struct msm_backend {
