@@ -1,0 +1,63 @@
+diff --git a/iokit/Kernel/arm/SweetGPUClient.cpp b/iokit/Kernel/arm/SweetGPUClient.cpp
+
+--- a/iokit/Kernel/arm/SweetGPUClient.cpp
++++ b/iokit/Kernel/arm/SweetGPUClient.cpp
+@@ -236,7 +236,13 @@ SweetGPUClient::clientClose(void)
+ 		}
+ 		for (uint32_t h = 1; h <= SG_MAX_BO; h++) {
+ 			if (fBo[h].used) {
+-				(void)sweet_gsvc_bo_free(h);
++				int e = sweet_gsvc_bo_free(h);
++				for (int tries = 0; e == EBUSY && tries < 3; tries++) {     /* the GPU was still busy: wait again */
++					e = sweet_gsvc_bo_free(h);
++				}
++				if (e != 0) {
++					IOLog("SWEET GPU: client close: BO %u not freed (errno %d)\n", h, e);
++				}
+ 				if (fBo[h].mem != NULL) {
+ 					fBo[h].mem->release();
+ 					fBo[h].mem = NULL;
+@@ -358,6 +364,7 @@ SweetGPUClient::gemNew(IOExternalMethodArguments *args)
+ 	}
+ 	int e = sweet_gsvc_bo_new((uint32_t)n.size, 0, &h, &gva, &cpu);
+ 	if (e != 0 && h == 0) {
++		IOLog("SWEET GPU: GEM_NEW size %u: errno %d\n", (uint32_t)n.size, e);
+ 		return sg_ret(e);
+ 	}
+ 	IOLockLock(fLock);
+@@ -484,12 +491,31 @@ SweetGPUClient::gemClose(IOExternalMethodArguments *args)
+ 	}
+ 	uint32_t h = (uint32_t)args->scalarInput[0];
+ 	IOLockLock(fLock);
+-	bool ok = owns(h);
+-	if (ok) {
+-		fBo[h].retired = true;
++	if (!owns(h)) {
++		IOLockUnlock(fLock);
++		return kIOReturnBadArgument;
++	}
++	/* Hide the handle from the client now; the slot (and the service's BO and window pages) is freed below. The client
++	 * has unmapped the BO before closing it (libdrm-xnu: Mesa's drmUnmap, then GEM_CLOSE), so nothing is mapped any more.
++	 * fBo[h] is not reused before the service frees h, so a concurrent GEM_NEW cannot meet this slot half way. */
++	Bo saved = fBo[h];
++	fBo[h].used = false;
++	IOLockUnlock(fLock);
++	int e = sweet_gsvc_bo_free(h);      /* waits for the GPU, unmaps the window, frees the pages */
++	if (e == 0) {
++		if (saved.mem != NULL) {
++			saved.mem->release();
++		}
++		return kIOReturnSuccess;
+ 	}
++	/* not freed (the GPU did not finish in time): stays retired, and clientClose tries again */
++	IOLockLock(fLock);
++	fBo[h] = saved;
++	fBo[h].used = true;
++	fBo[h].retired = true;
+ 	IOLockUnlock(fLock);
+-	return ok ? kIOReturnSuccess : kIOReturnBadArgument;
++	IOLog("SWEET GPU: GEM_CLOSE %u: free failed (errno %d), retired until the client closes\n", h, e);
++	return kIOReturnSuccess;
+ }
+ IOReturn
+ SweetGPUClient::submit(IOExternalMethodArguments *args)
