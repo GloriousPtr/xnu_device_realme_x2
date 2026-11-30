@@ -47,7 +47,7 @@ s = re.sub(
             .options_info = &info,
         };
         dev->screen = fd_drm_screen_create_renderonly(dev->fd, NULL, &config);
-        dev->panfrost = false;''',
+        dev->panfrost = true;''',
     s, count=1, flags=re.S)
 s = s.replace('if (dev->panfrost) {\n        vmg_isa_options iopt;', 'if (0) {\n        vmg_isa_options iopt;')
 s = s.replace('if (d->fragment && d->fragment->isa_in)', 'if (0 && d->fragment && d->fragment->isa_in)')
@@ -96,6 +96,9 @@ e, n = re.subn(r'#include "panfrost/pan_fence.h"[^\n]*\n', '', e, count=1)
 assert n == 1, "pan_fence.h include not found in vmg_exec.c"
 assert 'f->syncobj' in e
 e = e.replace('f->syncobj', '0u')
+promise_line = 'if (!dev->panfrost || !count || count > 16 || drmSurfacePromiseXNU(dev->fd, surface_ids, count, 0, &h)) return 0;'
+assert promise_line in e, "vmg_surface_promise check not found in vmg_exec.c"
+e = e.replace(promise_line, 'return 0; /* Freedreno fences do not export a raw syncobj handle */', 1)
 open(p_ex, "w").write(e)
 
 # Breadcrumbs on stderr (the phone's log shows backboardd's stderr as "|backboardd| ..."): where vmg_device_create gets to.
