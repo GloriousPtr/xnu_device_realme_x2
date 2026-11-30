@@ -589,3 +589,33 @@ index 199105b..8e11212 100644
  	}
  }
  #endif /* ARM64_BOARD_CONFIG_SWEET */
+diff --git a/iokit/Kernel/arm/sweet_msm.h b/iokit/Kernel/arm/sweet_msm.h
+index 5bd0c10..9009f29 100644
+--- a/iokit/Kernel/arm/sweet_msm.h
++++ b/iokit/Kernel/arm/sweet_msm.h
+@@ -47,6 +47,7 @@
+ /* selectors that are not msm's */
+ #define SWEET_GPU_SEL_INFO        0x70u
+ #define SWEET_GPU_SEL_GEM_CLOSE   0x72u
++#define SWEET_GPU_SEL_IMPORT_IOSURFACE 0x73u
+ #define SWEET_GPU_ABI             1u
+ 
+ #define MSM_PARAM_GPU_ID          0x01
+@@ -60,6 +61,17 @@
+ #define MSM_PARAM_VA_START        0x0e
+ #define MSM_PARAM_VA_SIZE         0x0f
+ 
++struct sweet_gpu_import_iosurface {
++	uint32_t surface_id;
++	uint32_t plane;
++	uint32_t handle;
++	uint32_t bytes_per_row;
++	uint32_t width;
++	uint32_t height;
++	uint64_t offset;   /* GPU VA of the plane's first byte */
++	uint64_t size;     /* plane byte size */
++};
++
+ struct drm_msm_timespec {
+ 	int64_t tv_sec;
+ 	int64_t tv_nsec;
