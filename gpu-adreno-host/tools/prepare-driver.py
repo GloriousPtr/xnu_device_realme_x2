@@ -130,6 +130,25 @@ assert t.count(a) == 1
 t = t.replace(a, a + '    fprintf(stderr, "VMG: nir_options VS %p FS %p CS %p\\n", (void *)dev->screen->nir_options[MESA_SHADER_VERTEX], (void *)dev->screen->nir_options[MESA_SHADER_FRAGMENT], (void *)dev->screen->nir_options[MESA_SHADER_COMPUTE]);\n', 1)
 open(p_scr, "w").write(t)
 
+t = open(p_scr).read()
+anchor = '''            res = dev->screen->resource_from_handle(dev->screen, &templ, &wh, PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE);
+        vmg_drm_surface_fd_close((int)wh.handle);
+'''
+assert t.count(anchor) == 1, "iosurface import anchor"
+trace = '''        {
+            static int imp_logged;
+            if (imp_logged < 64) {
+                imp_logged++;
+                fprintf(stderr, "vmg: IOSurface %u plane %u %ux%u '%c%c%c%c' bpr %u mtl %u: %s (texture %ux%u %s, bind 0x%x)\\n",
+                        surface_id, plane, sw, sh, sfmt >> 24, (sfmt >> 16) & 0xff, (sfmt >> 8) & 0xff, sfmt & 0xff, wh.stride,
+                        d->mtl_format, res ? "imported in place" : "not imported", templ.width0, templ.height0,
+                        util_format_short_name(templ.format), templ.bind);
+            }
+        }
+'''
+t = t.replace(anchor, anchor + trace, 1)
+open(p_scr, "w").write(t)
+
 p_air = f"{gpu_dir}/driver/vmg_air.c"
 t = open(p_air).read()
 a = '    t.impl->structured = false;\n'

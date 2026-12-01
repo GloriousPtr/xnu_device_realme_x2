@@ -8,6 +8,20 @@
 #include <unistd.h>
 #include "vgpu.h"
 #include "msm_gpu.h"
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+
+struct msm_surf_fd {
+	int fd;
+	uint32_t surface, plane;
+	uint32_t handle;
+	bool is_bo;
+};
+static struct msm_surf_fd g_sf[256];
+static pthread_mutex_t g_sf_lock = PTHREAD_MUTEX_INITIALIZER;
 
 int vgpu_open(void) { return msm_open(); }
 int vgpu_close(int fd) { return msm_close(fd); }
@@ -25,20 +39,75 @@ int drmSurfacePromiseXNU(int fd, const uint32_t *surface_ids, uint32_t count, ui
 int drmSyncobjCopyXNU(int fd, uint32_t dst, uint32_t src) { (void)fd; (void)dst; (void)src; return -ENOSYS; }
 int drmSyncobjReleaseXNU(int fd, uint32_t handle) { (void)fd; (void)handle; return -ENOSYS; }
 
-#define VMG_SURF_FD_TAG 0x40000000
-
-int vmg_drm_surface_fd(int device_fd, uint32_t surface_id, unsigned plane)
-{
+int vmg_drm_surface_fd(int device_fd, uint32_t surface_id, unsigned plane) {
 	(void)device_fd;
-	if (!surface_id || surface_id > 0x00ffffffu || plane > 15u) return -1;
-	return (int)(VMG_SURF_FD_TAG | ((plane & 0xfu) << 24) | (surface_id & 0x00ffffffu));
+	if (!surface_id || plane > 15u)
+		return -1;
+	char buf[256];
+	const char *tmp = getenv("TMPDIR");
+	snprintf(buf, sizeof buf, "%s/msm-surface-XXXXXX", tmp ? tmp : "/tmp");
+	int fd = mkstemp(buf);
+	if (fd < 0)
+		return -1;
+	unlink(buf);
+	fcntl(fd, F_SETFD, FD_CLOEXEC);
+	pthread_mutex_lock(&g_sf_lock);
+	unsigned i = 0;
+	while (i < 256 && g_sf[i].fd)
+		i++;
+	if (i < 256)
+		g_sf[i] = (struct msm_surf_fd){ fd, surface_id, plane };
+	pthread_mutex_unlock(&g_sf_lock);
+	if (i == 256) {
+		close(fd);
+		return -1;
+	}
+	return fd;
 }
 
-int vmg_drm_bo_fd(int device_fd, uint32_t handle) { (void)device_fd; (void)handle; return -1; }
+bool msm_surface_fd_lookup(int fd, uint32_t *surface, uint32_t *plane) {
+	bool found = false;
+	pthread_mutex_lock(&g_sf_lock);
+	for (unsigned i = 0; i < 256; i++) {
+		if (g_sf[i].fd == fd) {
+			*surface = g_sf[i].surface;
+			*plane = g_sf[i].plane;
+			found = true;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&g_sf_lock);
+	return found;
+}
+
+int vmg_drm_bo_fd(int device_fd, uint32_t handle)
+{
+	(void)device_fd;
+	int fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	pthread_mutex_lock(&g_sf_lock);
+	unsigned i = 0;
+	while (i < 256 && g_sf[i].fd)
+		i++;
+	if (i < 256)
+		g_sf[i] = (struct msm_surf_fd){ .fd = fd, .is_bo = true, .handle = handle };
+	pthread_mutex_unlock(&g_sf_lock);
+	if (i == 256) { close(fd); return -1; }
+	return fd;
+}
 
 void vmg_drm_surface_fd_close(int fd)
 {
-	if (fd >= 0 && !(fd & VMG_SURF_FD_TAG)) close(fd);
+	pthread_mutex_lock(&g_sf_lock);
+	for (unsigned i = 0; i < 256; i++) {
+		if (g_sf[i].fd == fd) {
+			g_sf[i].fd = 0;
+		}
+	}
+	pthread_mutex_unlock(&g_sf_lock);
+	if (fd >= 0)
+		close(fd);
 }
 
 

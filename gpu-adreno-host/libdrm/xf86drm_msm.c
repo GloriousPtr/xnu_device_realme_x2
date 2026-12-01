@@ -8,7 +8,12 @@
 #include "xf86drm.h"
 #include "libdrm/drm.h"
 #include "msm_gpu.h"
+#include <stdio.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <unistd.h>
 
+bool msm_surface_fd_lookup(int fd, uint32_t *surface, uint32_t *plane);
 
 int drmOpenWithType(const char *name, const char *busid, int type)
 {
@@ -98,18 +103,28 @@ int drmMap(int fd, drm_handle_t handle, drmSize size, drmAddressPtr address)
 int drmUnmap(drmAddress address, drmSize size) { return msm_unmap(address, size); }
 
 int drmPrimeHandleToFD(int fd, uint32_t handle, uint32_t flags, int *prime_fd) { (void)fd; (void)handle; (void)flags; (void)prime_fd; return -ENOSYS; }
-#define VMG_SURF_FD_TAG 0x40000000
 
-int drmPrimeFDToHandle(int fd, int prime_fd, uint32_t *handle)
-{
-	if (!msm_is_fd(fd) || !handle) { errno = EINVAL; return -1; }
-	if (prime_fd < 0 || !(prime_fd & VMG_SURF_FD_TAG)) { errno = ENOSYS; return -1; }
-	struct msm_import_iosurface im = {
-		.surface_id = (uint32_t)prime_fd & 0x00ffffffu,
-		.plane      = ((uint32_t)prime_fd >> 24) & 0xfu,
-	};
+int drmPrimeFDToHandle(int fd, int prime_fd, uint32_t *handle) {
+	if (!msm_is_fd(fd) || !handle) {
+		errno = EINVAL;
+		return -1;
+	}
+	struct msm_import_iosurface im = {0};
+	if (!msm_surface_fd_lookup(prime_fd, &im.surface_id, &im.plane)) {
+		errno = ENOSYS;
+		return -1;
+	}
 	int r = msm_call(fd, MSM_SEL_IMPORT_IOSURFACE, &im, sizeof im, &im, sizeof im);
-	if (r) { errno = -r; return -1; }
+	static int n;
+	if (n++ < 64)
+		fprintf(stderr, "VMG: prime import surface %u plane %u r=%d handle %u off %llu size %llu bpr %u %ux%u\n", im.surface_id, im.plane, r, im.handle, (unsigned long long)im.offset, (unsigned long long)im.size, im.bytes_per_row, im.width, im.height);
+	if (r) {
+		errno = -r;
+		return -1;
+	}
+	if (im.size) {
+		(void)ftruncate(prime_fd, (off_t)im.size);   /* Mesa's lseek(SEEK_END) must see the size */
+	}
 	*handle = im.handle;
 	return 0;
 }
