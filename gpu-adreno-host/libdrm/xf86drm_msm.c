@@ -15,7 +15,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 
-bool msm_surface_fd_lookup(int fd, uint32_t *surface, uint32_t *plane);
+bool msm_surface_fd_lookup(int fd, uint32_t *surface, uint32_t *plane, bool *is_bo, uint32_t *bo);
 
 int drmOpenWithType(const char *name, const char *busid, int type)
 {
@@ -122,9 +122,15 @@ int drmPrimeFDToHandle(int fd, int prime_fd, uint32_t *handle) {
 		return -1;
 	}
 	struct msm_import_iosurface im = {0};
-	if (!msm_surface_fd_lookup(prime_fd, &im.surface_id, &im.plane)) {
+	bool is_bo = false;
+	uint32_t bo = 0;
+	if (!msm_surface_fd_lookup(prime_fd, &im.surface_id, &im.plane, &is_bo, &bo)) {
 		errno = ENOSYS;
 		return -1;
+	}
+	if (is_bo) {
+		*handle = bo;
+		return 0;
 	}
 	int r = msm_call(fd, MSM_SEL_IMPORT_IOSURFACE, &im, sizeof im, &im, sizeof im);
 	static int n;

@@ -68,13 +68,15 @@ int vmg_drm_surface_fd(int device_fd, uint32_t surface_id, unsigned plane) {
 	return fd;
 }
 
-bool msm_surface_fd_lookup(int fd, uint32_t *surface, uint32_t *plane) {
+bool msm_surface_fd_lookup(int fd, uint32_t *surface, uint32_t *plane, bool *is_bo, uint32_t *bo) {
 	bool found = false;
 	pthread_mutex_lock(&g_sf_lock);
 	for (unsigned i = 0; i < 256; i++) {
 		if (g_sf[i].fd == fd) {
 			*surface = g_sf[i].surface;
 			*plane = g_sf[i].plane;
+			*is_bo = g_sf[i].is_bo;
+			*bo = g_sf[i].handle;
 			found = true;
 			break;
 		}
