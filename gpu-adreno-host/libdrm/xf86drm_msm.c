@@ -12,6 +12,8 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <stdatomic.h>
+#include <stdio.h>
 
 bool msm_surface_fd_lookup(int fd, uint32_t *surface, uint32_t *plane);
 
@@ -74,9 +76,15 @@ int drmCommandWrite(int fd, unsigned long drmCommandIndex, void *data, unsigned 
 	return msm_call(fd, MSM_SELECTOR_BASE + (uint32_t)drmCommandIndex, data, size, NULL, 0);
 }
 
+_Atomic uint64_t msm_submit_count;
 int drmCommandWriteRead(int fd, unsigned long drmCommandIndex, void *data, unsigned long size)
 {
-	return msm_call(fd, MSM_SELECTOR_BASE + (uint32_t)drmCommandIndex, data, size, data, size);
+	int r = msm_call(fd, MSM_SELECTOR_BASE + (uint32_t)drmCommandIndex, data, size, data, size);
+	if (!r && drmCommandIndex == DRM_MSM_GEM_SUBMIT) {
+		uint64_t n = atomic_fetch_add_explicit(&msm_submit_count, 1, memory_order_relaxed) + 1;
+		if (n <= 16 || (n % 64) == 0) fprintf(stderr, "VMG: msm submit #%llu\n", (unsigned long long)n);
+	}
+	return r;
 }
 
 // Only GEM_CLOSE reaches here (freedreno closes a handle with it); the kernel retires the handle.

@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <stdatomic.h>
 
 struct msm_surf_fd {
 	int fd;
@@ -28,10 +29,12 @@ int vgpu_close(int fd) { return msm_close(fd); }
 bool vgpu_is_fd(int fd) { return msm_is_fd(fd); }
 const char *vgpu_backend_name(void) { return msm_backend_name(); }
 
+extern _Atomic uint64_t msm_submit_count;
 void vgpu_counters(uint64_t calls[VGPU_SEL_COUNT], uint64_t *jobs)
 {
 	memset(calls, 0, sizeof(uint64_t) * VGPU_SEL_COUNT);
-	*jobs = 0;
+	*jobs = atomic_load_explicit(&msm_submit_count, memory_order_relaxed);
+	calls[VGPU_SEL_SUBMIT] = *jobs;
 }
 
 int drmSurfacePromiseXNU(int fd, const uint32_t *surface_ids, uint32_t count, uint32_t timeout_ms, uint32_t *handle)
@@ -128,6 +131,7 @@ static void msm_crash(int sig, siginfo_t *si, void *ctx)
 
 __attribute__((constructor)) static void msm_install_crash_handler(void)
 {
+	fprintf(stderr, "VMG: shim built %s %s\n", __DATE__, __TIME__);
 	struct sigaction sa;
 	memset(&sa, 0, sizeof sa);
 	sa.sa_sigaction = msm_crash;
