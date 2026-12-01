@@ -76,6 +76,10 @@ int drmCommandWrite(int fd, unsigned long drmCommandIndex, void *data, unsigned 
 	return msm_call(fd, MSM_SELECTOR_BASE + (uint32_t)drmCommandIndex, data, size, NULL, 0);
 }
 
+#ifndef DRM_MSM_GEM_SUBMIT
+#define DRM_MSM_GEM_SUBMIT 0x06
+#endif
+
 _Atomic uint64_t msm_submit_count;
 int drmCommandWriteRead(int fd, unsigned long drmCommandIndex, void *data, unsigned long size)
 {
