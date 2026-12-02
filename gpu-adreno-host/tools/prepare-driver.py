@@ -183,22 +183,6 @@ t = t.replace(fin, block + fin, 1)
 va = "    nir_remove_dead_variables(nir, nir_var_shader_out, NULL);\n    nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));\n    nir_assign_io_var_locations(nir, nir_var_shader_out);\n"
 assert t.count(va) == 1, "fragment_variant anchor"
 t = t.replace(va, "    nir_remove_dead_variables(nir, nir_var_shader_out, NULL);\n    nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));\n", 1)
-# Strip PIPE_BIND_LINEAR on copy-fallback textures so Freedreno uses native TILE6_3 + staging upload
-# instead of linear TPL1 sampling (which mis-aligns 2-byte LA08 and non-64-aligned pitches).
-ct_anchor = '    templ->bind &= ~(unsigned)PIPE_BIND_SHARED;\n    IOSurfaceRef s = IOSurfaceLookup(surface_id);'
-assert t.count(ct_anchor) == 1, "copied_texture anchor"
-t = t.replace(
-    ct_anchor,
-    '    templ->bind &= ~(unsigned)(PIPE_BIND_SHARED | PIPE_BIND_LINEAR);\n    IOSurfaceRef s = IOSurfaceLookup(surface_id);',
-    1
-)
-bc_anchor = '    if (!res) {\n        res = dev->screen->resource_create(dev->screen, &templ);\n        if (!res) return NULL;\n        if (buffer->user_copy && buffer->map) {'
-assert t.count(bc_anchor) == 1, "vmg_texture_create_buffer fallback anchor"
-t = t.replace(
-    bc_anchor,
-    '    if (!res) {\n        templ.bind &= ~(unsigned)PIPE_BIND_LINEAR;\n        res = dev->screen->resource_create(dev->screen, &templ);\n        if (!res) return NULL;\n        if (buffer->user_copy && buffer->map) {',
-    1
-)
 open(p_scr, "w").write(t)
 
 

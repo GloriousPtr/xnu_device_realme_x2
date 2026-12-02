@@ -9,7 +9,7 @@
 #include "msm_gpu.h"
 
 #define MAX_CONN 16
-#define MAX_MAP  1024
+#define MAX_MAP  16384
 
 // A connection is found by the identity (device, inode) of its file, not by the fd number: Mesa dup()s the fd it is given
 // (fd_device_new_dup), and the copy has to find the same connection.
