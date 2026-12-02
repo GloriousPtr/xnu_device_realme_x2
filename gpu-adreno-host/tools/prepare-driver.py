@@ -183,6 +183,14 @@ t = t.replace(fin, block + fin, 1)
 va = "    nir_remove_dead_variables(nir, nir_var_shader_out, NULL);\n    nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));\n    nir_assign_io_var_locations(nir, nir_var_shader_out);\n"
 assert t.count(va) == 1, "fragment_variant anchor"
 t = t.replace(va, "    nir_remove_dead_variables(nir, nir_var_shader_out, NULL);\n    nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));\n", 1)
+# Force linear layout for compressed (ASTC) textures on Adreno so replaceRegion block layout matches
+lin_anchor = '    templ->bind = PIPE_BIND_SAMPLER_VIEW;\n'
+assert t.count(lin_anchor) == 1, "texture_template bind anchor"
+t = t.replace(
+    lin_anchor,
+    '    templ->bind = PIPE_BIND_SAMPLER_VIEW | (util_format_is_compressed(templ->format) ? PIPE_BIND_LINEAR : 0);\n',
+    1
+)
 open(p_scr, "w").write(t)
 
 e = open(p_ex).read()
@@ -195,28 +203,6 @@ e = e.replace(old, """    nir_assign_io_var_locations(s, nir_var_shader_in);
     nir_assign_io_var_locations(s, nir_var_shader_out);
     if (dev->screen->finalize_nir) dev->screen->finalize_nir(dev->screen, s, true);
 """, 1)
-open(p_ex, "w").write(e)
-
-# Surface sync: the seed shortcut is off unless VMG_SURFACE_SEED_SKIP is set (SpringBoard's GPU writes to its surfaces
-# in place and does not bump the IOSurface seed, so backboardd would never copy them again), and the per-copy surface
-# trace (VMG_TRACE_SURF) is on by default.
-e = open(p_ex).read()
-
-seed_old = """    if (to_texture && t->surface && t->surface_seed_valid && !recopy &&
-        IOSurfaceGetSeed((IOSurfaceRef)t->surface) == t->surface_seed) {
-"""
-seed_new = """    static int seed_skip = -1;
-    if (seed_skip < 0) seed_skip = getenv("VMG_SURFACE_SEED_SKIP") != NULL;
-    if (to_texture && t->surface && t->surface_seed_valid && !recopy && seed_skip &&
-        IOSurfaceGetSeed((IOSurfaceRef)t->surface) == t->surface_seed) {
-"""
-assert e.count(seed_old) == 1, "vmg_exec seed shortcut anchor"
-e = e.replace(seed_old, seed_new, 1)
-
-trace_old = "    static int trace_surf = -1;\n"
-assert e.count(trace_old) == 1, "vmg_exec trace_surf anchor"
-e = e.replace(trace_old, "    static int trace_surf = 1;\n", 1)
-
 open(p_ex, "w").write(e)
 
 mesa_dir = os.environ.get("SRC", "external/mesa")
