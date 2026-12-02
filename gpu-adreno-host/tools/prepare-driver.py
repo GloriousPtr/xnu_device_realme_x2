@@ -199,6 +199,7 @@ t = t.replace(
     '    if (!res) {\n        templ.bind &= ~(unsigned)PIPE_BIND_LINEAR;\n        res = dev->screen->resource_create(dev->screen, &templ);\n        if (!res) return NULL;\n        if (buffer->user_copy && buffer->map) {',
     1
 )
+open(p_scr, "w").write(t)
 
 
 e = open(p_ex).read()
