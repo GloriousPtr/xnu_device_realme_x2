@@ -198,6 +198,34 @@ e = e.replace(old, """    nir_assign_io_var_locations(s, nir_var_shader_in);
 """, 1)
 open(p_ex, "w").write(e)
 
+p_ex = f"{gpu_dir}/driver/vmg_exec.c"
+e = open(p_ex).read()
+anchor = "    uint64_t bytes = (uint64_t)util_format_get_stride(t->res->format, w) * util_format_get_nblocksy(t->res->format, h);\n"
+assert e.count(anchor) == 1, "vmg_exec bytes anchor"
+dump = '''    if (to_texture && s && t->res->format == PIPE_FORMAT_R8G8_UNORM && w <= 512 && h <= 512 && w > 1 && h > 1) {
+        static int dumped;
+        if (dumped < 3) {
+            dumped++;
+            static const char ramp[] = " .:-=+*#%@";
+            for (unsigned ch = 0; ch < 2; ch++) {
+                fprintf(stderr, "vmg: mask %u %ux%u channel %u:\\n", t->surface_id, w, h, ch);
+                for (unsigned gy = 0; gy < 24; gy++) {
+                    char line[72];
+                    unsigned y = gy * (h - 1) / 23;
+                    for (unsigned gx = 0; gx < 64; gx++) {
+                        unsigned x = gx * (w - 1) / 63;
+                        line[gx] = ramp[base[y * bpr + x * 2 + ch] * 9 / 255];
+                    }
+                    line[64] = 0;
+                    fprintf(stderr, "vmg: |%s|\\n", line);
+                }
+            }
+        }
+    }
+'''
+e = e.replace(anchor, dump + anchor, 1)
+open(p_ex, "w").write(e)
+
 mesa_dir = os.environ.get("SRC", "external/mesa")
 # ir3's shader disk cache keys itself on the GNU build-id of the library (it asserts a 20-byte SHA1). A Mach-O image has an
 # LC_UUID of another length, or none: the assertion aborted backboardd inside the freedreno screen. No cache on this
