@@ -80,17 +80,23 @@ cpu = 'arm64'
 endian = 'little'
 EOT
 
-log "configure Mesa"
-meson setup "$B" "$SRC" --cross-file "$OUT/ios-arm64.ini" -Db_ndebug=false \
-  -Dplatforms= -Dgallium-drivers=freedreno -Dvulkan-drivers= -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Degl=disabled \
-  -Dglx=disabled -Dgbm=disabled -Dllvm=disabled -Ddraw-use-llvm=false -Dexpat=disabled -Dvalgrind=disabled \
-  -Dlibunwind=disabled -Dlmsensors=disabled -Dbuild-tests=false -Dtools= -Dvideo-codecs= -Dgallium-va=disabled -Dperfetto=false \
-  -Dhtml-docs=disabled -Dzstd=disabled -Dshader-cache=disabled
+if [ ! -f "$B/.mesa-built" ]; then
+  log "configure Mesa"
+  meson setup "$B" "$SRC" --cross-file "$OUT/ios-arm64.ini" -Db_ndebug=false \
+    -Dplatforms= -Dgallium-drivers=freedreno -Dvulkan-drivers= -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Degl=disabled \
+    -Dglx=disabled -Dgbm=disabled -Dllvm=disabled -Ddraw-use-llvm=false -Dexpat=disabled -Dvalgrind=disabled \
+    -Dlibunwind=disabled -Dlmsensors=disabled -Dbuild-tests=false -Dtools= -Dvideo-codecs= -Dgallium-va=disabled -Dperfetto=false \
+    -Dhtml-docs=disabled -Dzstd=disabled -Dshader-cache=disabled
 
-log "build Mesa archives"
-T=$(ninja -C "$B" -t targets all | sed -n 's/^\(src\/.*\.a\): .*/\1/p')
-ninja -C "$B" -k 0 $T 2>&1 | tee "$OUT/mesa-build.log"
-test "${PIPESTATUS[0]}" -eq 0
+  log "build Mesa archives"
+  T=$(ninja -C "$B" -t targets all | sed -n 's/^\(src\/.*\.a\): .*/\1/p')
+  ninja -C "$B" -k 0 $T 2>&1 | tee "$OUT/mesa-build.log"
+  test "${PIPESTATUS[0]}" -eq 0
+  touch "$B/.mesa-built"
+else
+  log "using cached Mesa build"
+  T=$(ninja -C "$B" -t targets all | sed -n 's/^\(src\/.*\.a\): .*/\1/p')
+fi
 LIBS=$(cd "$B" && for t in $T; do echo "$B/$t"; done)
 
 # ---------------------------------------------------------------- the driver

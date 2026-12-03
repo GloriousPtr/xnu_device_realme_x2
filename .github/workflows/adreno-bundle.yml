@@ -51,6 +51,12 @@ jobs:
             git -C "$SRC" apply "$p"
           done
 
+      - name: Cache Mesa Build
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.OUT }}/build-ios
+          key: mesa-ios-${{ env.MESA_TAG }}-${{ hashFiles('gpu-adreno-host/patches/**', 'gpu-adreno-host/build-bundle.sh') }}
+
       - name: Build the bundle
         run: bash gpu-adreno-host/build-bundle.sh
 
