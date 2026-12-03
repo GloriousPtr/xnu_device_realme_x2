@@ -1,21 +1,26 @@
 diff --git a/iokit/Kernel/arm/SweetGPUClient.cpp b/iokit/Kernel/arm/SweetGPUClient.cpp
-index 37fd7b4..242926f 100644
+index 37fd7b4..cc91e29 100644
 --- a/iokit/Kernel/arm/SweetGPUClient.cpp
 +++ b/iokit/Kernel/arm/SweetGPUClient.cpp
-@@ -38,6 +38,12 @@ extern "C" {
+@@ -38,6 +38,8 @@ extern "C" {
  	void sweet_gsvc_info(struct sweet_gsvc_info *info);
  }
  
 +extern "C" void sweet_surface_note_gpu_use(uint32_t id, uint32_t seq);
-+static inline bool sg_wc(const Bo &b)
-+{
-+	return !b.imported && (b.flags & MSM_BO_CACHE_MASK) == MSM_BO_WC;
-+}
 +
  #define SG_MAX_BO        2048u
  #define SG_MAX_IBS       16u
  #define SG_MAX_BOS       1024u
-@@ -109,6 +115,7 @@ private:
+@@ -101,7 +103,7 @@ public:
+ 	IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+ 							IOExternalMethodDispatch *dispatch, OSObject *target,
+ 							void *reference) APPLE_KEXT_OVERRIDE;
+-
++	static inline bool sg_wc(const Bo &b) { return !b.imported && (b.flags & MSM_BO_CACHE_MASK) == MSM_BO_WC; }
+ private:
+ 	struct Bo {
+ 		bool used, retired, imported;
+@@ -109,6 +111,7 @@ private:
  		IOMemoryDescriptor *mem;
  		uint32_t size, flags;
  		uint64_t gva;
@@ -23,7 +28,7 @@ index 37fd7b4..242926f 100644
  	};
  
  	task_t fTask;
-@@ -320,6 +327,7 @@ SweetGPUClient::clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemory
+@@ -320,6 +323,7 @@ SweetGPUClient::clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemory
  	if (md == NULL) {
  		return kIOReturnNoMemory;
  	}
@@ -31,7 +36,7 @@ index 37fd7b4..242926f 100644
  	*memory = md;
  	return kIOReturnSuccess;
  }
-@@ -437,7 +445,7 @@ SweetGPUClient::importIOSurface(IOExternalMethodArguments *args)
+@@ -437,7 +441,7 @@ SweetGPUClient::importIOSurface(IOExternalMethodArguments *args)
  	}
  	surf->memory->retain();
  	IOLockLock(fLock);
@@ -40,7 +45,7 @@ index 37fd7b4..242926f 100644
  	IOLockUnlock(fLock);
  	surf->release();
  	im.handle        = bo_h;
-@@ -481,7 +489,36 @@ SweetGPUClient::gemPrep(IOExternalMethodArguments *args)
+@@ -481,7 +485,36 @@ SweetGPUClient::gemPrep(IOExternalMethodArguments *args)
  	IOLockLock(fLock);
  	bool ok = owns(p.handle);
  	IOLockUnlock(fLock);
@@ -78,7 +83,7 @@ index 37fd7b4..242926f 100644
  }
  IOReturn
  SweetGPUClient::gemClose(IOExternalMethodArguments *args)
-@@ -559,12 +596,51 @@ SweetGPUClient::submit(IOExternalMethodArguments *args)
+@@ -559,12 +592,51 @@ SweetGPUClient::submit(IOExternalMethodArguments *args)
  			ibs[i] = (struct sweet_gsvc_ib){ h, cmds[i].submit_offset, cmds[i].size / 4u };
  	}
  	IOLockUnlock(fLock);
