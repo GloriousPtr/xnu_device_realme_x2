@@ -1,17 +1,21 @@
 diff --git a/iokit/Kernel/arm/SweetGPUClient.cpp b/iokit/Kernel/arm/SweetGPUClient.cpp
-index 37fd7b4..97ede17 100644
+index 37fd7b4..242926f 100644
 --- a/iokit/Kernel/arm/SweetGPUClient.cpp
 +++ b/iokit/Kernel/arm/SweetGPUClient.cpp
-@@ -38,6 +38,8 @@ extern "C" {
+@@ -38,6 +38,12 @@ extern "C" {
  	void sweet_gsvc_info(struct sweet_gsvc_info *info);
  }
  
 +extern "C" void sweet_surface_note_gpu_use(uint32_t id, uint32_t seq);
++static inline bool sg_wc(const Bo &b)
++{
++	return !b.imported && (b.flags & MSM_BO_CACHE_MASK) == MSM_BO_WC;
++}
 +
  #define SG_MAX_BO        2048u
  #define SG_MAX_IBS       16u
  #define SG_MAX_BOS       1024u
-@@ -109,6 +111,7 @@ private:
+@@ -109,6 +115,7 @@ private:
  		IOMemoryDescriptor *mem;
  		uint32_t size, flags;
  		uint64_t gva;
@@ -19,7 +23,15 @@ index 37fd7b4..97ede17 100644
  	};
  
  	task_t fTask;
-@@ -437,7 +440,7 @@ SweetGPUClient::importIOSurface(IOExternalMethodArguments *args)
+@@ -320,6 +327,7 @@ SweetGPUClient::clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemory
+ 	if (md == NULL) {
+ 		return kIOReturnNoMemory;
+ 	}
++	*options = sg_wc(bo) ? kIOMapWriteCombineCache : 0;
+ 	*memory = md;
+ 	return kIOReturnSuccess;
+ }
+@@ -437,7 +445,7 @@ SweetGPUClient::importIOSurface(IOExternalMethodArguments *args)
  	}
  	surf->memory->retain();
  	IOLockLock(fLock);
@@ -28,7 +40,7 @@ index 37fd7b4..97ede17 100644
  	IOLockUnlock(fLock);
  	surf->release();
  	im.handle        = bo_h;
-@@ -481,7 +484,33 @@ SweetGPUClient::gemPrep(IOExternalMethodArguments *args)
+@@ -481,7 +489,36 @@ SweetGPUClient::gemPrep(IOExternalMethodArguments *args)
  	IOLockLock(fLock);
  	bool ok = owns(p.handle);
  	IOLockUnlock(fLock);
@@ -59,14 +71,18 @@ index 37fd7b4..97ede17 100644
 +			}
 +		}
 +	}
++	if (sg_wc(fBo[p.handle]))
++		return kIOReturnSuccess;
++
 +	return sg_ret(sweet_gsvc_bo_sync(p.handle));   /* clean + invalidate, now that the GPU is done */
  }
  IOReturn
  SweetGPUClient::gemClose(IOExternalMethodArguments *args)
-@@ -562,9 +591,35 @@ SweetGPUClient::submit(IOExternalMethodArguments *args)
- 	for (uint32_t i = 0; i < s.nr_bos; i++) {
- 		(void)sweet_gsvc_bo_sync(bos[i].handle);   /* every BO in the submit, not only the IBs */
+@@ -559,12 +596,51 @@ SweetGPUClient::submit(IOExternalMethodArguments *args)
+ 			ibs[i] = (struct sweet_gsvc_ib){ h, cmds[i].submit_offset, cmds[i].size / 4u };
  	}
+ 	IOLockUnlock(fLock);
++
 +	/*
 +	 * The imported surfaces this submit touches. Mesa sends every BO READ|WRITE (FD_RELOC_FLAGS_INIT),
 +	 * so the flag says nothing: record them all. A CPU writer has to wait for GPU readers as well.
@@ -87,6 +103,22 @@ index 37fd7b4..97ede17 100644
 +		}
 +	}
 +	IOLockUnlock(fLock);
++
++	// compat in place
++	uint32_t nsync = 0;
++	IOLockLock(fLock);
+ 	for (uint32_t i = 0; i < s.nr_bos; i++) {
+-		(void)sweet_gsvc_bo_sync(bos[i].handle);   /* every BO in the submit, not only the IBs */
++		uint32_t h = bos[i].handle;
++		if (h >= 1 && h <= SG_MAX_BO && fBo[h].used && !sg_wc(fBo[h]) && !fBo[h].imported) {
++			bos[nsync++].handle = h;
++		}
++	}
++	IOLockUnlock(fLock);
++
++	for (uint32_t i = 0; i < nsync; i++) {
++		(void)sweet_gsvc_bo_sync(bos[i].handle);
+ 	}
  	IOFree(bos, bos_size);
  	uint32_t seq = 0;
  	int e = sweet_gsvc_submit(ibs, s.nr_cmds, &seq);
@@ -193,3 +225,25 @@ index 08a83fe..2c1996b 100644
  	IOReturn ret = sweet_surface_seed_out(s, seedOut,
  	    !((uintptr_t)options & kIOSurfaceLockReadOnly));
  	s->release();
+diff --git a/iokit/Kernel/arm/sweet_msm.h b/iokit/Kernel/arm/sweet_msm.h
+index 9009f29..a5cb3cb 100644
+--- a/iokit/Kernel/arm/sweet_msm.h
++++ b/iokit/Kernel/arm/sweet_msm.h
+@@ -61,6 +61,8 @@
+ #define MSM_PARAM_VA_START        0x0e
+ #define MSM_PARAM_VA_SIZE         0x0f
+ 
++
++
+ struct sweet_gpu_import_iosurface {
+ 	uint32_t surface_id;
+ 	uint32_t plane;
+@@ -85,6 +87,8 @@ struct drm_msm_param {
+ 	uint32_t pad;
+ };
+ 
++// values from msm_drm.h
++#define MSM_BO_WC                 0x00020000u
+ #define MSM_BO_CACHE_MASK         0x000f0000
+ struct drm_msm_gem_new {
+ 	uint64_t size;
