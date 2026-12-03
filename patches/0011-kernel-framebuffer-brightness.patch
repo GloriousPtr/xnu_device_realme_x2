@@ -1,5 +1,5 @@
 diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
-index e7310ee..c2b72bb 100644
+index e7310ee..0fbb69f 100644
 --- a/iokit/Kernel/arm/SweetFramebuffer.cpp
 +++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
 @@ -125,6 +125,17 @@ enum {
@@ -20,7 +20,7 @@ index e7310ee..c2b72bb 100644
  extern "C" vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
  
  static inline uint32_t
-@@ -145,6 +156,232 @@ class IOMobileFramebuffer : public IOService {
+@@ -145,6 +156,16 @@ class IOMobileFramebuffer : public IOService {
  
  OSDefineMetaClassAndStructors(IOMobileFramebuffer, IOService);
  
@@ -34,6 +34,45 @@ index e7310ee..c2b72bb 100644
 +};
 +OSDefineMetaClassAndStructors(AppleARMBacklight, IOService);
 +
+ class IOMobileFramebufferUserClient;
+ 
+ class AppleCLCD : public IOMobileFramebuffer {
+@@ -190,6 +211,19 @@ public:
+ 	bool          fPowerOff;      /* RequestPowerChange(0) */
+ 	uint32_t      fFadeStep;      /* fade-out steps done while off */
+ 
++	/* Backlight / CoreBrightness (DCS 0x51 HH LL over DSI0 TPG FIFO) */
++	vm_offset_t   fDsiRegs;
++	uint32_t      fMaxNits;
++	volatile uint32_t fBlWant;
++	uint32_t      fBlLevel;
++	uint32_t      fBlOff;
++	uint32_t      fBlMin;
++	uint32_t      fBlResume;
++	const char   *fBlFrom;
++	uint32_t      fBlNits16;
++	uint64_t      fBlSent;
++	class AppleARMBacklight *fBacklight;
++
+ 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
+ 	void addClient(IOMobileFramebufferUserClient *client);
+ 	void removeClient(IOMobileFramebufferUserClient *client);
+@@ -197,6 +231,11 @@ public:
+ 	void present(const uint8_t *rec);
+ 	bool mdpSetup(void);
+ 	void mdpSwitch(void);
++
++	bool dsiSendDcs51(uint32_t level);
++	void backlightStart(void);
++	void lightTick(void);
++	IOReturn setProperties(OSObject *properties) APPLE_KEXT_OVERRIDE;
+ };
+ 
+ OSDefineMetaClassAndStructors(AppleCLCD, IOMobileFramebuffer);
+@@ -251,6 +290,114 @@ sweet_fb_stat_report(void)
+ 	sweet_fb_stat_presents = sweet_fb_stat_copy_abs = sweet_fb_stat_copy_max = sweet_fb_stat_bytes = 0;
+ }
+ 
 +static void
 +sweet_fb_bl_calibration(IOService *b, uint32_t maxNits)
 +{
@@ -142,6 +181,40 @@ index e7310ee..c2b72bb 100644
 +	return kIOReturnSuccess;
 +}
 +
+ bool
+ AppleCLCD::start(IOService *provider)
+ {
+@@ -368,6 +515,17 @@ AppleCLCD::start(IOService *provider)
+ 	setProperty("external", false);
+ 	setProperty("DisplayPipePlaneBaseAlignment", 64ULL, 32);
+ 	registerService();
++
++	fMaxNits = 430; /* AMS641RW16 typical normal peak nits */
++	PE_parse_boot_argn("sweetpanel_nits", &fMaxNits, sizeof(fMaxNits));
++	fBlWant = 0xffffffffu;
++	fBlOff = 1;
++	PE_parse_boot_argn("sweetfb_bloff", &fBlOff, sizeof(fBlOff));
++	PE_parse_boot_argn("sweetfb_blmin", &fBlMin, sizeof(fBlMin));
++	setProperty("IOMFBBrightnessLevel", (unsigned long long)(200u << 16), 32);
++	registerService();
++	backlightStart();
++
+ 	IOLog("SWEET FB: AppleCLCD %ux%u stride %u at 0x%llx, default surface %u, presented as %ux%u%s\n",
+ 	    fWidth, fHeight, fRowBytes, fPhys, fSurface->id, fLogicalW, fLogicalH,
+ 	    fScaled ? (fMdp ? " (scaled, MDP)" : fFilter ? " (scaled, bilinear)" : " (scaled)") : "");
+@@ -482,6 +640,8 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
+ 		0, 0,
+ 	};
+ 
++	fb->lightTick();
++
+ 	IOLockLock(fb->fLock);
+ 	for (unsigned int i = 0; i < fb->fClients->getCount(); i++) {
+ 		IOMobileFramebufferUserClient *client =
+@@ -775,6 +935,114 @@ AppleCLCD::present(const uint8_t *rec)
+ 	sweet_fb_stat_cpu = cpu_number();
+ }
+ 
 +IOReturn
 +AppleCLCD::setProperties(OSObject *properties)
 +{
@@ -250,68 +323,9 @@ index e7310ee..c2b72bb 100644
 +	}
 +}
 +
- class IOMobileFramebufferUserClient;
- 
- class AppleCLCD : public IOMobileFramebuffer {
-@@ -190,6 +427,19 @@ public:
- 	bool          fPowerOff;      /* RequestPowerChange(0) */
- 	uint32_t      fFadeStep;      /* fade-out steps done while off */
- 
-+	/* Backlight / CoreBrightness (DCS 0x51 HH LL over DSI0 TPG FIFO) */
-+	vm_offset_t   fDsiRegs;
-+	uint32_t      fMaxNits;
-+	volatile uint32_t fBlWant;
-+	uint32_t      fBlLevel;
-+	uint32_t      fBlOff;
-+	uint32_t      fBlMin;
-+	uint32_t      fBlResume;
-+	const char   *fBlFrom;
-+	uint32_t      fBlNits16;
-+	uint64_t      fBlSent;
-+	class AppleARMBacklight *fBacklight;
-+
- 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
- 	void addClient(IOMobileFramebufferUserClient *client);
- 	void removeClient(IOMobileFramebufferUserClient *client);
-@@ -197,6 +447,11 @@ public:
- 	void present(const uint8_t *rec);
- 	bool mdpSetup(void);
- 	void mdpSwitch(void);
-+
-+	bool dsiSendDcs51(uint32_t level);
-+	void backlightStart(void);
-+	void lightTick(void);
-+	IOReturn setProperties(OSObject *properties) APPLE_KEXT_OVERRIDE;
- };
- 
- OSDefineMetaClassAndStructors(AppleCLCD, IOMobileFramebuffer);
-@@ -368,6 +623,17 @@ AppleCLCD::start(IOService *provider)
- 	setProperty("external", false);
- 	setProperty("DisplayPipePlaneBaseAlignment", 64ULL, 32);
- 	registerService();
-+
-+	fMaxNits = 430; /* AMS641RW16 typical normal peak nits */
-+	PE_parse_boot_argn("sweetpanel_nits", &fMaxNits, sizeof(fMaxNits));
-+	fBlWant = 0xffffffffu;
-+	fBlOff = 1;
-+	PE_parse_boot_argn("sweetfb_bloff", &fBlOff, sizeof(fBlOff));
-+	PE_parse_boot_argn("sweetfb_blmin", &fBlMin, sizeof(fBlMin));
-+	setProperty("IOMFBBrightnessLevel", (unsigned long long)(200u << 16), 32);
-+	registerService();
-+	backlightStart();
-+
- 	IOLog("SWEET FB: AppleCLCD %ux%u stride %u at 0x%llx, default surface %u, presented as %ux%u%s\n",
- 	    fWidth, fHeight, fRowBytes, fPhys, fSurface->id, fLogicalW, fLogicalH,
- 	    fScaled ? (fMdp ? " (scaled, MDP)" : fFilter ? " (scaled, bilinear)" : " (scaled)") : "");
-@@ -482,6 +748,8 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
- 		0, 0,
- 	};
- 
-+	fb->lightTick();
-+
- 	IOLockLock(fb->fLock);
- 	for (unsigned int i = 0; i < fb->fClients->getCount(); i++) {
- 		IOMobileFramebufferUserClient *client =
+ bool
+ IOMobileFramebufferUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 type)
+ {
 @@ -913,7 +1181,14 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
  			if (off != fFB->fPowerOff) {
  				fFB->fPowerOff = off;
