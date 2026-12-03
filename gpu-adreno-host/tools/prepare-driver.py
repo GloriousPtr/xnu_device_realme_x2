@@ -47,6 +47,8 @@ s = re.sub(
             .options_info = &info,
         };
         setenv("FD_MESA_DEBUG", "noubwc", 0);
+        setenv("VMG_TRACE_CB", "2", 0);
+        setenv("VMG_TRACE_SURF", "1", 0);
         dev->screen = fd_drm_screen_create_renderonly(dev->fd, NULL, &config);
         dev->panfrost = true;''',
     s, count=1, flags=re.S)
