@@ -1,5 +1,5 @@
 diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
-index e7310ee..6ea64c2 100644
+index e7310ee..b4bab92 100644
 --- a/iokit/Kernel/arm/SweetFramebuffer.cpp
 +++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
 @@ -125,6 +125,22 @@ enum {
@@ -42,7 +42,7 @@ index e7310ee..6ea64c2 100644
  class IOMobileFramebufferUserClient;
  
  class AppleCLCD : public IOMobileFramebuffer {
-@@ -190,6 +216,19 @@ public:
+@@ -190,6 +216,21 @@ public:
  	bool          fPowerOff;      /* RequestPowerChange(0) */
  	uint32_t      fFadeStep;      /* fade-out steps done while off */
  
@@ -57,12 +57,14 @@ index e7310ee..6ea64c2 100644
 +	const char   *fBlFrom;
 +	uint32_t      fBlNits16;
 +	uint64_t      fBlSent;
++	uint32_t      fDcsMode;       /* boot-arg sweetfb_dcsmode: 1 vendor header flags, 2 FIFO reset before, 4 FIFO reset after */
++	uint32_t      fBlFail;        /* consecutive DMA timeouts; 3 = brightness writes given up */
 +	class AppleARMBacklight *fBacklight;
 +
  	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
  	void addClient(IOMobileFramebufferUserClient *client);
  	void removeClient(IOMobileFramebufferUserClient *client);
-@@ -197,6 +236,11 @@ public:
+@@ -197,6 +238,11 @@ public:
  	void present(const uint8_t *rec);
  	bool mdpSetup(void);
  	void mdpSwitch(void);
@@ -74,7 +76,7 @@ index e7310ee..6ea64c2 100644
  };
  
  OSDefineMetaClassAndStructors(AppleCLCD, IOMobileFramebuffer);
-@@ -251,6 +295,114 @@ sweet_fb_stat_report(void)
+@@ -251,6 +297,114 @@ sweet_fb_stat_report(void)
  	sweet_fb_stat_presents = sweet_fb_stat_copy_abs = sweet_fb_stat_copy_max = sweet_fb_stat_bytes = 0;
  }
  
@@ -189,7 +191,7 @@ index e7310ee..6ea64c2 100644
  bool
  AppleCLCD::start(IOService *provider)
  {
-@@ -368,6 +520,17 @@ AppleCLCD::start(IOService *provider)
+@@ -368,6 +522,18 @@ AppleCLCD::start(IOService *provider)
  	setProperty("external", false);
  	setProperty("DisplayPipePlaneBaseAlignment", 64ULL, 32);
  	registerService();
@@ -200,6 +202,7 @@ index e7310ee..6ea64c2 100644
 +	fBlOff = 1;
 +	PE_parse_boot_argn("sweetfb_bloff", &fBlOff, sizeof(fBlOff));
 +	PE_parse_boot_argn("sweetfb_blmin", &fBlMin, sizeof(fBlMin));
++	PE_parse_boot_argn("sweetfb_dcsmode", &fDcsMode, sizeof(fDcsMode));
 +	setProperty("IOMFBBrightnessLevel", (unsigned long long)(200u << 16), 32);
 +	registerService();
 +	backlightStart();
@@ -207,7 +210,7 @@ index e7310ee..6ea64c2 100644
  	IOLog("SWEET FB: AppleCLCD %ux%u stride %u at 0x%llx, default surface %u, presented as %ux%u%s\n",
  	    fWidth, fHeight, fRowBytes, fPhys, fSurface->id, fLogicalW, fLogicalH,
  	    fScaled ? (fMdp ? " (scaled, MDP)" : fFilter ? " (scaled, bilinear)" : " (scaled)") : "");
-@@ -482,6 +645,10 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
+@@ -482,6 +648,10 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
  		0, 0,
  	};
  
@@ -218,7 +221,7 @@ index e7310ee..6ea64c2 100644
  	IOLockLock(fb->fLock);
  	for (unsigned int i = 0; i < fb->fClients->getCount(); i++) {
  		IOMobileFramebufferUserClient *client =
-@@ -775,6 +942,147 @@ AppleCLCD::present(const uint8_t *rec)
+@@ -775,6 +945,166 @@ AppleCLCD::present(const uint8_t *rec)
  	sweet_fb_stat_cpu = cpu_number();
  }
  
@@ -266,11 +269,13 @@ index e7310ee..6ea64c2 100644
 +	if (sweet_mdp_rd(fDsiRegs, DSI_STATUS) & DSI_STATUS_MDP_BUSY) {
 +		return false;
 +	}
-+	/* Start from an empty TPG DMA FIFO: a word left behind by an earlier send would be sent first. */
-+	sweet_mdp_wr(fDsiRegs, DSI_TEST_PATTERN_GEN_CTRL, 0u);
-+	sweet_mdp_wr(fDsiRegs, DSI_TPG_DMA_FIFO_RESET, 1u);
-+	IODelay(1);
-+	sweet_mdp_wr(fDsiRegs, DSI_TPG_DMA_FIFO_RESET, 0u);
++	if (fDcsMode & 2u) {
++		/* Start from an empty TPG DMA FIFO: a word left behind by an earlier send would be sent first. */
++		sweet_mdp_wr(fDsiRegs, DSI_TEST_PATTERN_GEN_CTRL, 0u);
++		sweet_mdp_wr(fDsiRegs, DSI_TPG_DMA_FIFO_RESET, 1u);
++		IODelay(1);
++		sweet_mdp_wr(fDsiRegs, DSI_TPG_DMA_FIFO_RESET, 0u);
++	}
 +
 +	/*
 +	 * Same buffer the vendor dsi_message_tx builds (dsi_ctrl.c): header DT=0x39, WC=0x0003, and header byte 3
@@ -278,8 +283,12 @@ index e7310ee..6ea64c2 100644
 +	 * (dsi_ctrl_copy_and_pad_cmd); then the 3-byte payload and one pad byte, which the vendor fills with 0xff.
 +	 * 8 bytes = 2 DWORDs, so the FIFO needs no extra zero DWORD.
 +	 */
-+	uint32_t w0 = 0x00000339u | (0xC0u << 24);
-+	uint32_t w1 = 0x00000051u | (((pl >> 8) & 0x07u) << 8) | ((pl & 0xffu) << 16) | (0xffu << 24);
++	uint32_t w0 = 0x00000339u;
++	uint32_t w1 = 0x00000051u | (((pl >> 8) & 0x07u) << 8) | ((pl & 0xffu) << 16);
++	if (fDcsMode & 1u) {
++		w0 |= 0xC0u << 24;
++		w1 |= 0xffu << 24;
++	}
 +
 +	/* Clear any pending CMD_MODE_DMA_DONE status (bit 0 of DSI_INT_CTRL; bit 8 is the MDP frame done) */
 +	uint32_t intr = sweet_mdp_rd(fDsiRegs, DSI_INT_CTRL);
@@ -300,10 +309,13 @@ index e7310ee..6ea64c2 100644
 +	__asm__ volatile("dsb sy" ::: "memory");
 +	sweet_mdp_wr(fDsiRegs, DSI_CMD_MODE_DMA_SW_TRIGGER, 0x1u);
 +
-+	/* Poll CMD_MODE_DMA_DONE (bit 0 of DSI_INT_CTRL) up to 5 ms */
++	/*
++	 * Poll CMD_MODE_DMA_DONE (bit 0 of DSI_INT_CTRL). Up to 40 ms: with the MDP streaming frames the DMA may have
++	 * to wait for the end of one (16.7 ms at 60 Hz), and taking the TPG away while it waits wedges the DSI.
++	 */
 +	bool done = false;
 +	uint32_t st = 0;
-+	for (int k = 0; k < 500; k++) {
++	for (int k = 0; k < 4000; k++) {
 +		st = sweet_mdp_rd(fDsiRegs, DSI_INT_CTRL);
 +		if (st & DSI_INT_CMD_DMA_DONE) {
 +			sweet_mdp_wr(fDsiRegs, DSI_INT_CTRL, st | DSI_INT_CMD_DMA_DONE);
@@ -312,16 +324,22 @@ index e7310ee..6ea64c2 100644
 +		}
 +		IODelay(10);
 +	}
-+	/* As the vendor's reset_cmd_fifo: TPG off, then pulse the DMA FIFO reset so nothing stays queued */
++	uint32_t stat = sweet_mdp_rd(fDsiRegs, DSI_STATUS), fifo = sweet_mdp_rd(fDsiRegs, DSI_FIFO_STATUS);
++	/* TPG off; with dcsmode 4 also the vendor's reset_cmd_fifo pulse so nothing stays queued */
 +	sweet_mdp_wr(fDsiRegs, DSI_TEST_PATTERN_GEN_CTRL, 0u);
-+	sweet_mdp_wr(fDsiRegs, DSI_TPG_DMA_FIFO_RESET, 1u);
-+	IODelay(1);
-+	sweet_mdp_wr(fDsiRegs, DSI_TPG_DMA_FIFO_RESET, 0u);
-+	if (!done) {
-+		static uint32_t sweet_dcs_fail_logged;
-+		if (sweet_dcs_fail_logged++ < 20) {
-+			IOLog("SWEET FB: DCS51 %03x: no DMA done, INT_CTRL 0x%x STATUS 0x%x FIFO_STATUS 0x%x\n", pl, st,
-+			    sweet_mdp_rd(fDsiRegs, DSI_STATUS), sweet_mdp_rd(fDsiRegs, DSI_FIFO_STATUS));
++	if (fDcsMode & 4u) {
++		sweet_mdp_wr(fDsiRegs, DSI_TPG_DMA_FIFO_RESET, 1u);
++		IODelay(1);
++		sweet_mdp_wr(fDsiRegs, DSI_TPG_DMA_FIFO_RESET, 0u);
++	}
++	if (done) {
++		fBlFail = 0;
++	} else {
++		/* STATUS/FIFO_STATUS are read before anything is touched, so they show the state that stuck */
++		IOLog("SWEET FB: DCS51 %03x (mode %u): no DMA done after 40 ms, INT_CTRL 0x%x STATUS 0x%x FIFO_STATUS 0x%x\n",
++		    pl, fDcsMode, st, stat, fifo);
++		if (++fBlFail == 3) {
++			IOLog("SWEET FB: DCS51 failed 3 times in a row, brightness writes stopped\n");
 +		}
 +	}
 +	return done;
@@ -349,6 +367,10 @@ index e7310ee..6ea64c2 100644
 +		OSCompareAndSwap(bl, 0xffffffffu, &fBlWant);     /* only if nobody asked for something else meanwhile */
 +		return;
 +	}
++	if (fBlFail >= 3) {
++		OSCompareAndSwap(bl, 0xffffffffu, &fBlWant);    /* do not keep hitting a stuck DSI */
++		return;
++	}
 +	if (dsiSendDcs51(bl)) {
 +		OSCompareAndSwap(bl, 0xffffffffu, &fBlWant);
 +		uint32_t pl = (bl == 0 || fBlMin == 0) ? bl :
@@ -366,7 +388,7 @@ index e7310ee..6ea64c2 100644
  bool
  IOMobileFramebufferUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 type)
  {
-@@ -913,7 +1221,14 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
+@@ -913,7 +1243,14 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
  			if (off != fFB->fPowerOff) {
  				fFB->fPowerOff = off;
  				fFB->fFadeStep = 0;
