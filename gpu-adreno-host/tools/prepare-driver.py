@@ -159,6 +159,11 @@ a = 't->s->info.fs.uses_fbfetch_output = true;\n'
 assert t.count(a) == 1
 t = t.replace(a, a + 't->s->info.fs.fbfetch_coherent = true;\n', 1)
 open(p_air, "w").write(t)
+t = open(p_air).read()
+a = 'var->data.fb_fetch_output = true;\n'
+assert t.count(a) == 1
+t = t.replace(a, a + 'var->data.access |= ACCESS_COHERENT;\n', 1)
+open(p_air, "w").write(t)
 
 # I/O locations must be assigned BEFORE screen->finalize_nir: freedreno's finalize (ir3_finalize_nir) lowers I/O with the
 # driver_locations of that moment, so compacting them afterwards leaves the lowered intrinsics with stale bases
