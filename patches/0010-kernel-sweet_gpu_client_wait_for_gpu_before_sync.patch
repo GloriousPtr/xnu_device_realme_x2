@@ -1,12 +1,12 @@
 diff --git a/iokit/Kernel/arm/SweetGPUClient.cpp b/iokit/Kernel/arm/SweetGPUClient.cpp
-index 37fd7b4..5b95ec8 100644
+index 37fd7b4..97ede17 100644
 --- a/iokit/Kernel/arm/SweetGPUClient.cpp
 +++ b/iokit/Kernel/arm/SweetGPUClient.cpp
 @@ -38,6 +38,8 @@ extern "C" {
  	void sweet_gsvc_info(struct sweet_gsvc_info *info);
  }
  
-+extern "C" void sweet_surface_note_gpu_write(uint32_t id, uint32_t seq);
++extern "C" void sweet_surface_note_gpu_use(uint32_t id, uint32_t seq);
 +
  #define SG_MAX_BO        2048u
  #define SG_MAX_IBS       16u
@@ -63,40 +63,47 @@ index 37fd7b4..5b95ec8 100644
  }
  IOReturn
  SweetGPUClient::gemClose(IOExternalMethodArguments *args)
-@@ -563,9 +592,27 @@ SweetGPUClient::submit(IOExternalMethodArguments *args)
+@@ -562,9 +591,35 @@ SweetGPUClient::submit(IOExternalMethodArguments *args)
+ 	for (uint32_t i = 0; i < s.nr_bos; i++) {
  		(void)sweet_gsvc_bo_sync(bos[i].handle);   /* every BO in the submit, not only the IBs */
  	}
- 	IOFree(bos, bos_size);
-+#ifndef MSM_SUBMIT_BO_WRITE
-+#define MSM_SUBMIT_BO_WRITE 0x0002
-+#endif
-+	uint32_t wsurf[16];
-+	unsigned nw = 0;
++	/*
++	 * The imported surfaces this submit touches. Mesa sends every BO READ|WRITE (FD_RELOC_FLAGS_INIT),
++	 * so the flag says nothing: record them all. A CPU writer has to wait for GPU readers as well.
++	 * Collected before bos is freed.
++	 */
++	size_t surf_size = s.nr_bos * sizeof(uint32_t);
++	uint32_t *surf = (uint32_t *)IOMalloc(surf_size);
++	if (surf == NULL) {
++		IOFree(bos, bos_size);
++		return kIOReturnNoMemory;
++	}
++	unsigned ns = 0;
 +	IOLockLock(fLock);
-+	for (uint32_t i = 0; i < s.nr_bos && nw < 16; i++) {
++	for (uint32_t i = 0; i < s.nr_bos; i++) {
 +		uint32_t h = bos[i].handle;
-+		if ((bos[i].flags & MSM_SUBMIT_BO_WRITE) && h >= 1 && h <= SG_MAX_BO && fBo[h].used && !fBo[h].retired &&
-+		    fBo[h].imported && fBo[h].surface) {
-+			wsurf[nw++] = fBo[h].surface;
++		if (h >= 1 && h <= SG_MAX_BO && fBo[h].used && !fBo[h].retired && fBo[h].imported && fBo[h].surface) {
++			surf[ns++] = fBo[h].surface;
 +		}
 +	}
 +	IOLockUnlock(fLock);
+ 	IOFree(bos, bos_size);
  	uint32_t seq = 0;
  	int e = sweet_gsvc_submit(ibs, s.nr_cmds, &seq);
--	if (e != 0) {
 +	if (e == 0) {
-+		for (unsigned k = 0; k < nw; k++) {
-+			sweet_surface_note_gpu_write(wsurf[k], seq);
++		for (unsigned k = 0; k < ns; k++) {
++			sweet_surface_note_gpu_use(surf[k], seq);
 +		}
-+	} else {
++	}
++	IOFree(surf, surf_size);
+ 	if (e != 0) {
  		return sg_ret(e);
  	}
- 	IOLockLock(fLock);
 diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
-index 08a83fe..95b3f17 100644
+index 08a83fe..2c1996b 100644
 --- a/iokit/Kernel/arm/SweetSurface.cpp
 +++ b/iokit/Kernel/arm/SweetSurface.cpp
-@@ -70,11 +70,35 @@ enum {
+@@ -70,11 +70,27 @@ enum {
  static IOLock       *sweet_surface_lock;
  static SweetSurface *sweet_surface_table[SWEET_SURFACE_MAX_ID];
  static uint32_t      sweet_surface_users[SWEET_SURFACE_MAX_ID];
@@ -107,14 +114,6 @@ index 08a83fe..95b3f17 100644
  #define SWEET_SURFACE_WIRED_MAX         (1536ull << 20)
  
 +extern "C" int sweet_gsvc_wait(uint32_t seq, uint32_t timeout_ms);
-+
-+extern "C" void
-+sweet_surface_note_gpu_write(uint32_t id, uint32_t seq)
-+{
-+	if (id != 0 && id < SWEET_SURFACE_MAX_ID) {
-+		sweet_surface_gpufence[id] = seq;
-+	}
-+}
 +
 +/* The CPU is about to read or write the surface: wait for the GPU's last write, then drop stale lines. */
 +static void
@@ -132,7 +131,43 @@ index 08a83fe..95b3f17 100644
  OSDefineMetaClassAndStructors(SweetSurface, OSObject);
  
  void
-@@ -709,6 +733,7 @@ IOSurfaceRootUserClient::create(IOExternalMethodArguments *args)
+@@ -110,6 +126,27 @@ sweet_surface_seed(SweetSurface *s)
+ 	return (uint32_t *)((uint8_t *)s->state->getBytesNoCopy() + SWEET_SURFACE_STATE_SEED);
+ }
+ 
++/*
++ * A GPU job (seq) uses surface id. Readers in other processes that copy the surface (pitch not
++ * 64-aligned, so not imported in place) skip the copy while the seed is unchanged, and only CPU
++ * unlocks bump it: bump it here too. A reader that sees the new seed locks the surface, and
++ * trapLock -> sweet_surface_cpu_acquire waits for this fence, so it copies the finished pixels.
++ */
++extern "C" void
++sweet_surface_note_gpu_use(uint32_t id, uint32_t seq)
++{
++	if (id == 0 || id >= SWEET_SURFACE_MAX_ID) {
++		return;
++	}
++	IOLockLock(sweet_surface_lock);
++	SweetSurface *s = sweet_surface_table[id];
++	if (s != NULL) {
++		sweet_surface_gpufence[id] = seq;
++		(void)OSIncrementAtomic((volatile SInt32 *)sweet_surface_seed(s));
++	}
++	IOLockUnlock(sweet_surface_lock);
++}
++
+ /*
+  * Give the surface an id and a table slot; the table holds one retain and a
+  * user count (creators, client mappings, kernel holders). Lock held.
+@@ -126,6 +163,7 @@ sweet_surface_insert_locked(SweetSurface *s)
+ 			sweet_surface_table[id] = s;
+ 			sweet_surface_users[id] = 1;
+ 			*(uint64_t *)s->state->getBytesNoCopy() = id;   /* registry id */
++			sweet_surface_gpufence[id] = 0;
+ 			return true;
+ 		}
+ 	}
+@@ -709,6 +747,7 @@ IOSurfaceRootUserClient::create(IOExternalMethodArguments *args)
  			ret = kIOReturnNoMemory;
  		} else {
  			bzero(mem->getBytesNoCopy(), s->allocSize);
@@ -140,7 +175,7 @@ index 08a83fe..95b3f17 100644
  			s->memory = mem;
  			s->mapCache = kIOMapDefaultCache;
  			if (!sweet_surface_publish(s)) {
-@@ -842,6 +867,7 @@ IOSurfaceRootUserClient::trapLock(void *id, __unused void *options, void *seedOu
+@@ -842,6 +881,7 @@ IOSurfaceRootUserClient::trapLock(void *id, __unused void *options, void *seedOu
  	if (s == NULL) {
  		return kIOReturnNotFound;
  	}
@@ -148,7 +183,7 @@ index 08a83fe..95b3f17 100644
  	IOReturn ret = sweet_surface_seed_out(s, seedOut, false);
  	s->release();
  	return ret;
-@@ -855,6 +881,9 @@ IOSurfaceRootUserClient::trapUnlock(void *id, void *options, void *seedOut,
+@@ -855,6 +895,9 @@ IOSurfaceRootUserClient::trapUnlock(void *id, void *options, void *seedOut,
  	if (s == NULL) {
  		return kIOReturnNotFound;
  	}
