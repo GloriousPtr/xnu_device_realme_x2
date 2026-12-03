@@ -1,5 +1,5 @@
 diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
-index e7310ee..0fbb69f 100644
+index e7310ee..c3a541d 100644
 --- a/iokit/Kernel/arm/SweetFramebuffer.cpp
 +++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
 @@ -125,6 +125,17 @@ enum {
@@ -211,7 +211,7 @@ index e7310ee..0fbb69f 100644
  	IOLockLock(fb->fLock);
  	for (unsigned int i = 0; i < fb->fClients->getCount(); i++) {
  		IOMobileFramebufferUserClient *client =
-@@ -775,6 +935,114 @@ AppleCLCD::present(const uint8_t *rec)
+@@ -775,6 +935,134 @@ AppleCLCD::present(const uint8_t *rec)
  	sweet_fb_stat_cpu = cpu_number();
  }
  
@@ -249,8 +249,28 @@ index e7310ee..0fbb69f 100644
 +	    ? level
 +	    : fBlMin + (level - 1) * (SWEET_PANEL_LEVEL_MAX - fBlMin) / (SWEET_PANEL_LEVEL_MAX - 1);
 +
-+	/* 4-byte DSI Long Write header (DT=0x39, WC=0x0003) + 3-byte payload + 1 pad byte = 8 bytes (2 DWORDs) */
-+	uint32_t w0 = 0x00000339u;
++	static bool wrctrld_sent = false;
++	if (!wrctrld_sent) {
++		wrctrld_sent = true;
++		/* DCS Short Write (DT=0x15): reg=0x53 (WRCTRLD), val=0x20 (BCTRL on), ECC=0x0e -> 0x0e205315 */
++		uint32_t intr0 = sweet_mdp_rd(fDsiRegs, DSI_INT_CTRL);
++		sweet_mdp_wr(fDsiRegs, DSI_INT_CTRL, intr0 | (1u << 8));
++		sweet_mdp_wr(fDsiRegs, DSI_TEST_PATTERN_GEN_CTRL, (1u << 1) | (1u << 2) | (0x3u << 16));
++		sweet_mdp_wr(fDsiRegs, DSI_TEST_PATTERN_GEN_CMD_DMA_INIT_VAL, 0x0e205315u);
++		sweet_mdp_wr(fDsiRegs, DSI_TEST_PATTERN_GEN_CMD_DMA_INIT_VAL, 0u);
++		uint32_t c0 = (sweet_mdp_rd(fDsiRegs, DSI_COMMAND_MODE_DMA_CTRL) & ~((1u << 31) | (1u << 26))) | (1u << 28);
++		sweet_mdp_wr(fDsiRegs, DSI_COMMAND_MODE_DMA_CTRL, c0);
++		sweet_mdp_wr(fDsiRegs, DSI_DMA_CMD_LENGTH, 4u);
++		__asm__ volatile("dsb sy" ::: "memory");
++		sweet_mdp_wr(fDsiRegs, DSI_CMD_MODE_DMA_SW_TRIGGER, 0x1u);
++		for (int k = 0; k < 500 && !(sweet_mdp_rd(fDsiRegs, DSI_INT_CTRL) & (1u << 8)); k++) {
++			IODelay(10);
++		}
++		sweet_mdp_wr(fDsiRegs, DSI_TEST_PATTERN_GEN_CTRL, 0u);
++	}
++
++	/* 4-byte DSI Long Write header (DT=0x39, WC=0x0003, ECC=0x15) + 3-byte payload + 1 pad byte = 8 bytes (2 DWORDs) */
++	uint32_t w0 = 0x15000339u;
 +	uint32_t w1 = 0x00000051u | (((pl >> 8) & 0x07u) << 8) | ((pl & 0xffu) << 16);
 +
 +	/* Clear any pending CMD_MODE_DMA_DONE interrupt status (bit 8 in DSI_INT_CTRL) */
@@ -326,7 +346,7 @@ index e7310ee..0fbb69f 100644
  bool
  IOMobileFramebufferUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 type)
  {
-@@ -913,7 +1181,14 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
+@@ -913,7 +1201,14 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
  			if (off != fFB->fPowerOff) {
  				fFB->fPowerOff = off;
  				fFB->fFadeStep = 0;
