@@ -1,5 +1,5 @@
 diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
-index e7310ee..4eb6906 100644
+index e7310ee..c2b72bb 100644
 --- a/iokit/Kernel/arm/SweetFramebuffer.cpp
 +++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
 @@ -125,6 +125,17 @@ enum {
@@ -20,10 +20,11 @@ index e7310ee..4eb6906 100644
  extern "C" vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
  
  static inline uint32_t
-@@ -145,6 +156,231 @@ class IOMobileFramebuffer : public IOService {
+@@ -145,6 +156,232 @@ class IOMobileFramebuffer : public IOService {
  
  OSDefineMetaClassAndStructors(IOMobileFramebuffer, IOService);
  
++class AppleCLCD;
 +class AppleARMBacklight : public IOService {
 +	OSDeclareDefaultStructors(AppleARMBacklight);
 +public:
@@ -252,7 +253,7 @@ index e7310ee..4eb6906 100644
  class IOMobileFramebufferUserClient;
  
  class AppleCLCD : public IOMobileFramebuffer {
-@@ -190,6 +426,19 @@ public:
+@@ -190,6 +427,19 @@ public:
  	bool          fPowerOff;      /* RequestPowerChange(0) */
  	uint32_t      fFadeStep;      /* fade-out steps done while off */
  
@@ -272,7 +273,7 @@ index e7310ee..4eb6906 100644
  	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
  	void addClient(IOMobileFramebufferUserClient *client);
  	void removeClient(IOMobileFramebufferUserClient *client);
-@@ -197,6 +446,11 @@ public:
+@@ -197,6 +447,11 @@ public:
  	void present(const uint8_t *rec);
  	bool mdpSetup(void);
  	void mdpSwitch(void);
@@ -284,7 +285,7 @@ index e7310ee..4eb6906 100644
  };
  
  OSDefineMetaClassAndStructors(AppleCLCD, IOMobileFramebuffer);
-@@ -368,6 +622,17 @@ AppleCLCD::start(IOService *provider)
+@@ -368,6 +623,17 @@ AppleCLCD::start(IOService *provider)
  	setProperty("external", false);
  	setProperty("DisplayPipePlaneBaseAlignment", 64ULL, 32);
  	registerService();
@@ -302,7 +303,7 @@ index e7310ee..4eb6906 100644
  	IOLog("SWEET FB: AppleCLCD %ux%u stride %u at 0x%llx, default surface %u, presented as %ux%u%s\n",
  	    fWidth, fHeight, fRowBytes, fPhys, fSurface->id, fLogicalW, fLogicalH,
  	    fScaled ? (fMdp ? " (scaled, MDP)" : fFilter ? " (scaled, bilinear)" : " (scaled)") : "");
-@@ -482,6 +747,8 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
+@@ -482,6 +748,8 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
  		0, 0,
  	};
  
@@ -311,7 +312,7 @@ index e7310ee..4eb6906 100644
  	IOLockLock(fb->fLock);
  	for (unsigned int i = 0; i < fb->fClients->getCount(); i++) {
  		IOMobileFramebufferUserClient *client =
-@@ -913,7 +1180,14 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
+@@ -913,7 +1181,14 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
  			if (off != fFB->fPowerOff) {
  				fFB->fPowerOff = off;
  				fFB->fFadeStep = 0;
