@@ -1,0 +1,31 @@
+diff --git a/bsd/dev/sweet_gsvc.c b/bsd/dev/sweet_gsvc.c
+index 9999ef1..cfc2158 100644
+--- a/bsd/dev/sweet_gsvc.c
++++ b/bsd/dev/sweet_gsvc.c
+@@ -46,6 +46,7 @@
+ 
+ extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
+ extern ppnum_t pmap_find_phys(pmap_t pmap, addr64_t va);
++extern void invalidate_dcache64(addr64_t addr, unsigned count, int phys);
+ 
+ /* a6xx registers, dword offsets from GPU_PA (a6xx.xml) */
+ #define GS_RBBM_INTERFACE_HANG_INT_CNTL 0x0001fu
+@@ -1233,8 +1234,10 @@ sweet_gsvc_bo_sync(uint32_t handle)
+ 		if (bo->owned) {
+ 			if (gs_vm) {
+ 				flush_dcache64((addr64_t)bo->va, bo->size, FALSE);      /* scattered pages: by the kernel address */
++				invalidate_dcache64((addr64_t)bo->va, bo->size, FALSE);
+ 			} else {
+ 				flush_dcache64((addr64_t)bo->pa, bo->size, TRUE);
++				invalidate_dcache64((addr64_t)bo->pa, bo->size, TRUE);
+ 			}
+ 		} else {
+ 			uint32_t npages = bo->size / GS_PAGE;
+@@ -1242,6 +1245,7 @@ sweet_gsvc_bo_sync(uint32_t handle)
+ 				uint64_t pa = gs_l3[bo->page + i] & GS_PTE_ADDR_MASK;
+ 				if (pa) {
+ 					flush_dcache64((addr64_t)pa, GS_PAGE, TRUE);
++					invalidate_dcache64((addr64_t)pa, GS_PAGE, TRUE);
+ 				}
+ 			}
+ 		}

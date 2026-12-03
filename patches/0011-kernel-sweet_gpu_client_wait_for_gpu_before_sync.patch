@@ -1,0 +1,59 @@
+diff --git a/iokit/Kernel/arm/SweetGPUClient.cpp b/iokit/Kernel/arm/SweetGPUClient.cpp
+index 37fd7b4..75da129 100644
+--- a/iokit/Kernel/arm/SweetGPUClient.cpp
++++ b/iokit/Kernel/arm/SweetGPUClient.cpp
+@@ -481,7 +481,33 @@ SweetGPUClient::gemPrep(IOExternalMethodArguments *args)
+ 	IOLockLock(fLock);
+ 	bool ok = owns(p.handle);
+ 	IOLockUnlock(fLock);
+-	return ok ? sg_ret(sweet_gsvc_bo_sync(p.handle)) : kIOReturnBadArgument;
++	if (!ok) {
++		return kIOReturnBadArgument;
++	}
++#ifndef MSM_PREP_NOSYNC
++#define MSM_PREP_NOSYNC 0x04
++#endif
++	IOLockLock(fLock);
++	uint32_t last = fLastFence;
++	IOLockUnlock(fLock);
++	if (last) {
++		if (p.op & MSM_PREP_NOSYNC) {
++			if (sweet_gsvc_wait(last, 0) != 0) {
++				return kIOReturnBusy;                 /* busy: Mesa maps to EBUSY */
++			}
++		} else {
++			static uint32_t busy_logged;
++			if (busy_logged < 16 && sweet_gsvc_wait(last, 0) != 0) {
++				busy_logged++;
++				IOLog("SWEET GPU: CPU_PREP found the GPU still busy (fence %u)\n", last);
++			}
++			int e = sweet_gsvc_wait(last, SG_WAIT_MAX_MS);
++			if (e != 0) {
++				return sg_ret(e);
++			}
++		}
++	}
++	return sg_ret(sweet_gsvc_bo_sync(p.handle));   /* clean + invalidate, now that the GPU is done */
+ }
+ IOReturn
+ SweetGPUClient::gemClose(IOExternalMethodArguments *args)
+@@ -588,7 +614,18 @@ SweetGPUClient::waitFence(IOExternalMethodArguments *args)
+ 	if (ms > SG_WAIT_MAX_MS) {
+ 		ms = SG_WAIT_MAX_MS;
+ 	}
+-	return sg_ret(sweet_gsvc_wait(w.fence, (uint32_t)ms));
++	int e = sweet_gsvc_wait(w.fence, (uint32_t)ms);
++	if (e == 0) {
++		for (uint32_t h = 1; h <= SG_MAX_BO; h++) {
++			IOLockLock(fLock);
++			bool imp = fBo[h].used && !fBo[h].retired && fBo[h].imported;
++			IOLockUnlock(fLock);
++			if (imp) {
++				(void)sweet_gsvc_bo_sync(h);
++			}
++		}
++	}
++	return sg_ret(e);
+ }
+ IOReturn
+ SweetGPUClient::queueNew(IOExternalMethodArguments *args)
