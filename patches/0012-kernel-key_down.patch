@@ -1,5 +1,5 @@
 diff --git a/bsd/dev/sweet_keys.c b/bsd/dev/sweet_keys.c
-index a148608..35c3194 100644
+index a148608..494346a 100644
 --- a/bsd/dev/sweet_keys.c
 +++ b/bsd/dev/sweet_keys.c
 @@ -17,6 +17,9 @@ extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
@@ -47,15 +47,11 @@ index a148608..35c3194 100644
  				sweet_hid_key(k, state[k]);
  			}
  		}
-@@ -139,6 +147,11 @@ sweet_keys_init(void)
+@@ -139,6 +147,7 @@ sweet_keys_init(void)
  	keys_core = ml_io_map(KEYS_CORE_PA, 0x2000);
  	keys_cnfg = ml_io_map(KEYS_CNFG_PA, 0x1000);
  	keys_obs = ml_io_map(KEYS_OBS_PA, 0x10000);
 +	keys_tlmm64 = ml_io_map(KEYS_TLMM_GPIO64_PA, 0x1000);
-+	if (keys_tlmm64 != 0) {
-+    *(volatile uint32_t *)keys_tlmm64 = 0x3u; /* GPIO func, input (OE=0), PULL_UP (3) */
-+    __asm__ volatile("dsb sy" ::: "memory");
-+	}
  	if (!keys_core || !keys_cnfg || !keys_obs) {
  		printf("SWEET KEYS: MMIO mapping failed\n");
  		return;
