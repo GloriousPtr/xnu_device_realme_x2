@@ -1,8 +1,34 @@
 diff --git a/iokit/Kernel/arm/SweetGPUClient.cpp b/iokit/Kernel/arm/SweetGPUClient.cpp
-index 37fd7b4..75da129 100644
+index 37fd7b4..5b95ec8 100644
 --- a/iokit/Kernel/arm/SweetGPUClient.cpp
 +++ b/iokit/Kernel/arm/SweetGPUClient.cpp
-@@ -481,7 +481,33 @@ SweetGPUClient::gemPrep(IOExternalMethodArguments *args)
+@@ -38,6 +38,8 @@ extern "C" {
+ 	void sweet_gsvc_info(struct sweet_gsvc_info *info);
+ }
+ 
++extern "C" void sweet_surface_note_gpu_write(uint32_t id, uint32_t seq);
++
+ #define SG_MAX_BO        2048u
+ #define SG_MAX_IBS       16u
+ #define SG_MAX_BOS       1024u
+@@ -109,6 +111,7 @@ private:
+ 		IOMemoryDescriptor *mem;
+ 		uint32_t size, flags;
+ 		uint64_t gva;
++		uint32_t surface;
+ 	};
+ 
+ 	task_t fTask;
+@@ -437,7 +440,7 @@ SweetGPUClient::importIOSurface(IOExternalMethodArguments *args)
+ 	}
+ 	surf->memory->retain();
+ 	IOLockLock(fLock);
+-	fBo[bo_h] = (Bo){ true, false, true, NULL, surf->memory, span, 0, gva };
++	fBo[bo_h] = (Bo){ true, false, true, NULL, surf->memory, span, 0, gva, im.surface_id };
+ 	IOLockUnlock(fLock);
+ 	surf->release();
+ 	im.handle        = bo_h;
+@@ -481,7 +484,33 @@ SweetGPUClient::gemPrep(IOExternalMethodArguments *args)
  	IOLockLock(fLock);
  	bool ok = owns(p.handle);
  	IOLockUnlock(fLock);
@@ -37,23 +63,98 @@ index 37fd7b4..75da129 100644
  }
  IOReturn
  SweetGPUClient::gemClose(IOExternalMethodArguments *args)
-@@ -588,7 +614,18 @@ SweetGPUClient::waitFence(IOExternalMethodArguments *args)
- 	if (ms > SG_WAIT_MAX_MS) {
- 		ms = SG_WAIT_MAX_MS;
+@@ -563,9 +592,27 @@ SweetGPUClient::submit(IOExternalMethodArguments *args)
+ 		(void)sweet_gsvc_bo_sync(bos[i].handle);   /* every BO in the submit, not only the IBs */
  	}
--	return sg_ret(sweet_gsvc_wait(w.fence, (uint32_t)ms));
-+	int e = sweet_gsvc_wait(w.fence, (uint32_t)ms);
-+	if (e == 0) {
-+		for (uint32_t h = 1; h <= SG_MAX_BO; h++) {
-+			IOLockLock(fLock);
-+			bool imp = fBo[h].used && !fBo[h].retired && fBo[h].imported;
-+			IOLockUnlock(fLock);
-+			if (imp) {
-+				(void)sweet_gsvc_bo_sync(h);
-+			}
+ 	IOFree(bos, bos_size);
++#ifndef MSM_SUBMIT_BO_WRITE
++#define MSM_SUBMIT_BO_WRITE 0x0002
++#endif
++	uint32_t wsurf[16];
++	unsigned nw = 0;
++	IOLockLock(fLock);
++	for (uint32_t i = 0; i < s.nr_bos && nw < 16; i++) {
++		uint32_t h = bos[i].handle;
++		if ((bos[i].flags & MSM_SUBMIT_BO_WRITE) && h >= 1 && h <= SG_MAX_BO && fBo[h].used && !fBo[h].retired &&
++		    fBo[h].imported && fBo[h].surface) {
++			wsurf[nw++] = fBo[h].surface;
 +		}
 +	}
-+	return sg_ret(e);
- }
- IOReturn
- SweetGPUClient::queueNew(IOExternalMethodArguments *args)
++	IOLockUnlock(fLock);
+ 	uint32_t seq = 0;
+ 	int e = sweet_gsvc_submit(ibs, s.nr_cmds, &seq);
+-	if (e != 0) {
++	if (e == 0) {
++		for (unsigned k = 0; k < nw; k++) {
++			sweet_surface_note_gpu_write(wsurf[k], seq);
++		}
++	} else {
+ 		return sg_ret(e);
+ 	}
+ 	IOLockLock(fLock);
+diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
+index 08a83fe..95b3f17 100644
+--- a/iokit/Kernel/arm/SweetSurface.cpp
++++ b/iokit/Kernel/arm/SweetSurface.cpp
+@@ -70,11 +70,35 @@ enum {
+ static IOLock       *sweet_surface_lock;
+ static SweetSurface *sweet_surface_table[SWEET_SURFACE_MAX_ID];
+ static uint32_t      sweet_surface_users[SWEET_SURFACE_MAX_ID];
++static volatile uint32_t sweet_surface_gpufence[SWEET_SURFACE_MAX_ID];   /* last GPU job that wrote each surface */
+ static uint32_t      sweet_surface_next_id = 1;
+ static uint32_t      sweet_surface_creates_logged;
+ static uint64_t      sweet_surface_wired;       /* bytes of buffer surfaces */
+ #define SWEET_SURFACE_WIRED_MAX         (1536ull << 20)
+ 
++extern "C" int sweet_gsvc_wait(uint32_t seq, uint32_t timeout_ms);
++
++extern "C" void
++sweet_surface_note_gpu_write(uint32_t id, uint32_t seq)
++{
++	if (id != 0 && id < SWEET_SURFACE_MAX_ID) {
++		sweet_surface_gpufence[id] = seq;
++	}
++}
++
++/* The CPU is about to read or write the surface: wait for the GPU's last write, then drop stale lines. */
++static void
++sweet_surface_cpu_acquire(SweetSurface *s)
++{
++	uint32_t seq = sweet_surface_gpufence[s->id];
++	if (seq == 0 || s->memory == NULL || s->mapCache == kIOMapWriteCombineCache) {
++		return;
++	}
++	(void)sweet_gsvc_wait(seq, 1000);
++	(void)OSCompareAndSwap(seq, 0, (volatile UInt32 *)&sweet_surface_gpufence[s->id]);   /* only if no newer job came */
++	(void)s->memory->performOperation(kIOMemoryIncoherentIOFlush, 0, s->allocSize);       /* clean + invalidate */
++}
++
+ OSDefineMetaClassAndStructors(SweetSurface, OSObject);
+ 
+ void
+@@ -709,6 +733,7 @@ IOSurfaceRootUserClient::create(IOExternalMethodArguments *args)
+ 			ret = kIOReturnNoMemory;
+ 		} else {
+ 			bzero(mem->getBytesNoCopy(), s->allocSize);
++			(void)mem->performOperation(kIOMemoryIncoherentIOFlush, 0, s->allocSize);
+ 			s->memory = mem;
+ 			s->mapCache = kIOMapDefaultCache;
+ 			if (!sweet_surface_publish(s)) {
+@@ -842,6 +867,7 @@ IOSurfaceRootUserClient::trapLock(void *id, __unused void *options, void *seedOu
+ 	if (s == NULL) {
+ 		return kIOReturnNotFound;
+ 	}
++	sweet_surface_cpu_acquire(s);
+ 	IOReturn ret = sweet_surface_seed_out(s, seedOut, false);
+ 	s->release();
+ 	return ret;
+@@ -855,6 +881,9 @@ IOSurfaceRootUserClient::trapUnlock(void *id, void *options, void *seedOut,
+ 	if (s == NULL) {
+ 		return kIOReturnNotFound;
+ 	}
++	if (!((uintptr_t)options & kIOSurfaceLockReadOnly) && s->memory != NULL && s->mapCache != kIOMapWriteCombineCache) {
++		(void)s->memory->performOperation(kIOMemoryIncoherentIOStore, 0, s->allocSize);   /* clean */
++	}
+ 	IOReturn ret = sweet_surface_seed_out(s, seedOut,
+ 	    !((uintptr_t)options & kIOSurfaceLockReadOnly));
+ 	s->release();
