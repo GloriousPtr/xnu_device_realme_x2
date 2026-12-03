@@ -46,7 +46,7 @@ s = re.sub(
             .options = &options,
             .options_info = &info,
         };
-        setenv("FD_MESA_DEBUG", "noubwc,sysmem", 0);
+        setenv("FD_MESA_DEBUG", "noubwc", 0);
         setenv("VMG_TRACE_CB", "2", 0);
         setenv("VMG_TRACE_SURF", "1", 0);
         dev->screen = fd_drm_screen_create_renderonly(dev->fd, NULL, &config);
@@ -151,11 +151,13 @@ trace = '''        {
 t = t.replace(anchor, anchor + trace, 1)
 open(p_scr, "w").write(t)
 
+# Metal guarantees [[color(n)]] reads are coherent in raster order. GL's default fbfetch isn't, which is why Mesa makes this opt-in.
+# Mali's tile-buffer reads are coherent by design
 p_air = f"{gpu_dir}/driver/vmg_air.c"
 t = open(p_air).read()
-a = '    t.impl->structured = false;\n'
+a = 't->s->info.fs.uses_fbfetch_output = true;\n'
 assert t.count(a) == 1
-t = t.replace(a, a + '    fprintf(stderr, "VMG: translate options %p shader %p impl %p cursor %d/%p\\n", (const void *)options, (void *)t.s, (void *)t.impl, (int)t.b.cursor.option, (void *)t.b.cursor.block);\n', 1)
+t = t.replace(a, a + 't->s->info.fs.fbfetch_coherent = true;\n', 1)
 open(p_air, "w").write(t)
 
 # I/O locations must be assigned BEFORE screen->finalize_nir: freedreno's finalize (ir3_finalize_nir) lowers I/O with the
