@@ -1,5 +1,5 @@
 diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
-index e7310ee..0fbb69f 100644
+index e7310ee..c3fcf3e 100644
 --- a/iokit/Kernel/arm/SweetFramebuffer.cpp
 +++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
 @@ -125,6 +125,17 @@ enum {
@@ -177,7 +177,7 @@ index e7310ee..0fbb69f 100644
 +	uint32_t level = (uint32_t)MIN(v, (uint64_t)SWEET_PANEL_LEVEL_MAX);
 +	fFB->fBlFrom = "backlight nub";
 +	fFB->fBlWant = level;
-+	publishLevel(level);
++	fFB->lightTick();
 +	return kIOReturnSuccess;
 +}
 +
@@ -202,16 +202,7 @@ index e7310ee..0fbb69f 100644
  	IOLog("SWEET FB: AppleCLCD %ux%u stride %u at 0x%llx, default surface %u, presented as %ux%u%s\n",
  	    fWidth, fHeight, fRowBytes, fPhys, fSurface->id, fLogicalW, fLogicalH,
  	    fScaled ? (fMdp ? " (scaled, MDP)" : fFilter ? " (scaled, bilinear)" : " (scaled)") : "");
-@@ -482,6 +640,8 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
- 		0, 0,
- 	};
- 
-+	fb->lightTick();
-+
- 	IOLockLock(fb->fLock);
- 	for (unsigned int i = 0; i < fb->fClients->getCount(); i++) {
- 		IOMobileFramebufferUserClient *client =
-@@ -775,6 +935,114 @@ AppleCLCD::present(const uint8_t *rec)
+@@ -775,6 +933,114 @@ AppleCLCD::present(const uint8_t *rec)
  	sweet_fb_stat_cpu = cpu_number();
  }
  
@@ -326,7 +317,7 @@ index e7310ee..0fbb69f 100644
  bool
  IOMobileFramebufferUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 type)
  {
-@@ -913,7 +1181,14 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
+@@ -913,7 +1179,14 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
  			if (off != fFB->fPowerOff) {
  				fFB->fPowerOff = off;
  				fFB->fFadeStep = 0;
