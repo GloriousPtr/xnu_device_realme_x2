@@ -1,0 +1,170 @@
+diff --git a/iokit/Kernel/arm/SweetGPUClient.cpp b/iokit/Kernel/arm/SweetGPUClient.cpp
+index efde8b8..000a7f9 100644
+--- a/iokit/Kernel/arm/SweetGPUClient.cpp
++++ b/iokit/Kernel/arm/SweetGPUClient.cpp
+@@ -112,6 +112,7 @@ private:
+ 		uint32_t size, flags;
+ 		uint64_t gva;
+ 		uint32_t surface;
++		uint32_t fence; // last submit that referenced this buffer
+ 	};
+ 
+ 	task_t fTask;
+@@ -119,6 +120,7 @@ private:
+ 	Bo *fBo;
+ 	uint32_t fQueues;
+ 	uint32_t fLastFence;
++	uint32_t fRetiredCount;
+ 	bool fClosed;
+ 
+ 	bool owns(uint32_t handle);
+@@ -132,6 +134,7 @@ private:
+ 	IOReturn submit(IOExternalMethodArguments *args);
+ 	IOReturn waitFence(IOExternalMethodArguments *args);
+ 	IOReturn queueNew(IOExternalMethodArguments *args);
++	void reapRetired(void);
+ 
+ public:
+ 	static inline bool sg_wc(const Bo &b) { return !b.imported && (b.flags & MSM_BO_CACHE_MASK) == MSM_BO_WC; }
+@@ -359,6 +362,8 @@ SweetGPUClient::getParam(IOExternalMethodArguments *args)
+ IOReturn
+ SweetGPUClient::gemNew(IOExternalMethodArguments *args)
+ {
++	reapRetired()
++
+ 	struct drm_msm_gem_new n;
+ 	if (!sg_in(args, &n) || n.size == 0 || n.size > 0xffffffffull) {
+ 		return kIOReturnBadArgument;
+@@ -487,37 +492,25 @@ SweetGPUClient::gemPrep(IOExternalMethodArguments *args)
+ 	}
+ 	IOLockLock(fLock);
+ 	bool ok = owns(p.handle);
++	uint32_t f = ok ? fBo[p.handle].fence : 0;
++	bool wc = ok && sg_wc(fBo[p.handle]);       // read under the lock
+ 	IOLockUnlock(fLock);
+ 	if (!ok) {
+ 		return kIOReturnBadArgument;
+ 	}
+-#ifndef MSM_PREP_NOSYNC
+-#define MSM_PREP_NOSYNC 0x04
+-#endif
+-	IOLockLock(fLock);
+-	uint32_t last = fLastFence;
+-	IOLockUnlock(fLock);
+-	if (last) {
++	if (f != 0) {
+ 		if (p.op & MSM_PREP_NOSYNC) {
+-			if (sweet_gsvc_wait(last, 0) != 0) {
+-				return kIOReturnBusy;                 /* busy: Mesa maps to EBUSY */
++			if (sweet_gsvc_wait(f, 0) != 0) {
++				return kIOReturnBusy;
+ 			}
+ 		} else {
+-			static uint32_t busy_logged;
+-			if (busy_logged < 16 && sweet_gsvc_wait(last, 0) != 0) {
+-				busy_logged++;
+-				IOLog("SWEET GPU: CPU_PREP found the GPU still busy (fence %u)\n", last);
+-			}
+-			int e = sweet_gsvc_wait(last, SG_WAIT_MAX_MS);
++			int e = sweet_gsvc_wait(f, SG_WAIT_MAX_MS);
+ 			if (e != 0) {
+ 				return sg_ret(e);
+ 			}
+ 		}
+ 	}
+-	if (sg_wc(fBo[p.handle]))
+-		return kIOReturnSuccess;
+-
+-	return sg_ret(sweet_gsvc_bo_sync(p.handle));   /* clean + invalidate, now that the GPU is done */
++	return wc ? kIOReturnSuccess : sg_ret(sweet_gsvc_bo_sync(p.handle));
+ }
+ IOReturn
+ SweetGPUClient::gemClose(IOExternalMethodArguments *args)
+@@ -531,6 +524,13 @@ SweetGPUClient::gemClose(IOExternalMethodArguments *args)
+ 		IOLockUnlock(fLock);
+ 		return kIOReturnBadArgument;
+ 	}
++	uint32_t f = fBo[h].fence;
++	if (f != 0 && sweet_gsvc_wait(f, 0) != 0) {
++		fBo[h].retired = true;              // hidden from the client; reapRetired() frees it
++		fRetiredCount++;
++		IOLockUnlock(fLock);
++		return kIOReturnSuccess;
++	}
+ 	/* Hide the handle from the client now; the slot (and the service's BO and window pages) is freed below. The client
+ 	 * has unmapped the BO before closing it (libdrm-xnu: Mesa's drmUnmap, then GEM_CLOSE), so nothing is mapped any more.
+ 	 * fBo[h] is not reused before the service frees h, so a concurrent GEM_NEW cannot meet this slot half way. */
+@@ -553,9 +553,41 @@ SweetGPUClient::gemClose(IOExternalMethodArguments *args)
+ 	IOLog("SWEET GPU: GEM_CLOSE %u: free failed (errno %d), retired until the client closes\n", h, e);
+ 	return kIOReturnSuccess;
+ }
++void
++SweetGPUClient::reapRetired(void)
++{
++	if (fRetiredCount == 0) {
++		return;
++	}
++	for (uint32_t h = 1; h <= SG_MAX_BO; h++) {
++		IOLockLock(fLock);
++		Bo b = fBo[h];
++		bool due = b.used && b.retired && (b.fence == 0 || sweet_gsvc_wait(b.fence, 0) == 0);
++		if (due) {
++			fBo[h].used = false;
++			fRetiredCount--;
++		}
++		IOLockUnlock(fLock);
++		if (!due) {
++			continue;
++		}
++		int e = sweet_gsvc_bo_free(h);
++		IOLockLock(fLock);
++		if (e == 0) {
++			if (b.mem != NULL) {
++				b.mem->release();
++			}
++		} else {                            // not freed: keep it retired and try again later
++			fBo[h] = b;
++			fRetiredCount++;
++		}
++		IOLockUnlock(fLock);
++	}
++}
+ IOReturn
+ SweetGPUClient::submit(IOExternalMethodArguments *args)
+ {
++	reapRetired()
+ 	struct drm_msm_gem_submit s;
+ 	if (!sg_in(args, &s)) {
+ 		return kIOReturnBadArgument;
+@@ -617,6 +649,11 @@ SweetGPUClient::submit(IOExternalMethodArguments *args)
+ 	}
+ 	IOLockUnlock(fLock);
+ 
++	uint32_t *handles = (uint32_t *)IOMalloc(s.nr_bos * sizeof(uint32_t));
++	for (uint32_t i = 0; i < s.nr_bos; i++) {
++		handles[i] = bos[i].handle;
++	}
++
+ 	// compat in place
+ 	uint32_t nsync = 0;
+ 	IOLockLock(fLock);
+@@ -635,10 +672,19 @@ SweetGPUClient::submit(IOExternalMethodArguments *args)
+ 	uint32_t seq = 0;
+ 	int e = sweet_gsvc_submit(ibs, s.nr_cmds, &seq);
+ 	if (e == 0) {
++		IOLockLock(fLock);
++		for (uint32_t i = 0; i < s.nr_bos; i++) {
++			uint32_t h = handles[i];
++			if (h >= 1 && h <= SG_MAX_BO && fBo[h].used) {
++				fBo[h].fence = seq;
++			}
++		}
+ 		for (unsigned k = 0; k < ns; k++) {
+ 			sweet_surface_note_gpu_use(surf[k], seq);
+ 		}
++		IOLockUnlock(fLock);
+ 	}
++	IOFree(handles, s.nr_bos * sizeof(uint32_t));
+ 	IOFree(surf, surf_size);
+ 	if (e != 0) {
+ 		return sg_ret(e);
