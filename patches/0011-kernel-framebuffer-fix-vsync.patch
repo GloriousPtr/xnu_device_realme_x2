@@ -1,0 +1,60 @@
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+index e7310ee..c0060c4 100644
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -189,6 +189,8 @@ public:
+ 	uint32_t      fFlushTicks;    /* vsync ticks between panel copies */
+ 	bool          fPowerOff;      /* RequestPowerChange(0) */
+ 	uint32_t      fFadeStep;      /* fade-out steps done while off */
++	uint64_t      fNextVsync;
++	uint64_t      fPeriodAbs;
+ 
+ 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
+ 	void addClient(IOMobileFramebufferUserClient *client);
+@@ -362,7 +364,8 @@ AppleCLCD::start(IOService *provider)
+ 	PE_parse_boot_argn("sweetfb_hz", &hz, sizeof(hz));
+ 	fFlushTicks = (hz == 0 || hz >= 60) ? 1 : 60 / hz;
+ 	PE_parse_boot_argn("sweetfbstat", &sweet_fb_stat, sizeof(sweet_fb_stat));
+-	fVsync->setTimeoutUS(SWEET_FB_VSYNC_US);
++	nanoseconds_to_absolutetime(SWEET_FB_VSYNC_US * 1000ull, &fPeriodAbs);
++	fNextVsync = mach_absolute_time() + fPeriodAbs;
+ 
+ 	setProperty(kIOUserClientClassKey, "IOMobileFramebufferUserClient");
+ 	setProperty("external", false);
+@@ -488,6 +491,18 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
+ 		    (IOMobileFramebufferUserClient *)fb->fClients->getObject(i);
+ 		client->notify(SWEET_FB_NOTIFY_VSYNC, values, 6);
+ 	}
++
++	auto vsync = [](AppleCLCD *f, IOTimerEventSource *s){
++		f->fNextVsync += f->fPeriodAbs;
++		uint64_t now = mach_absolute_time();
++		while (f->fNextVsync <= now) {          // a late tick: skip forward, don't burst
++			f->fNextVsync += f->fPeriodAbs;
++		}
++		AbsoluteTime at;
++		AbsoluteTime_to_scalar(&at) = f->fNextVsync;
++		s->wakeAtTime(at);
++	};
++
+ 	if (fb->fPowerOff) {
+ 		/* Fade out: halve every channel each vsync, then black, then idle. */
+ 		uint32_t step = fb->fFadeStep;
+@@ -503,7 +518,7 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
+ 				}
+ 			}
+ 		}
+-		sender->setTimeoutUS(SWEET_FB_VSYNC_US);
++		vsync(fb, sender);
+ 		return;
+ 	}
+ 	bool flush = fb->fDirty && (count % fb->fFlushTicks) == 0;
+@@ -523,7 +538,7 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
+ 	if (sweet_fb_stat && (count % 300) == 0) {
+ 		sweet_fb_stat_report();
+ 	}
+-	sender->setTimeoutUS(SWEET_FB_VSYNC_US);
++	vsync(fb, sender);
+ }
+ 
+ void
