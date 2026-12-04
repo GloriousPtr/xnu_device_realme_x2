@@ -30,7 +30,7 @@ index efde8b8..000a7f9 100644
  IOReturn
  SweetGPUClient::gemNew(IOExternalMethodArguments *args)
  {
-+	reapRetired()
++	reapRetired();
 +
  	struct drm_msm_gem_new n;
  	if (!sg_in(args, &n) || n.size == 0 || n.size > 0xffffffffull) {
@@ -53,7 +53,7 @@ index efde8b8..000a7f9 100644
 -	IOLockUnlock(fLock);
 -	if (last) {
 +	if (f != 0) {
- 		if (p.op & MSM_PREP_NOSYNC) {
+ 		if (p.op & 0x04) { // MSM_PREP_NOSYNC = 0x04
 -			if (sweet_gsvc_wait(last, 0) != 0) {
 -				return kIOReturnBusy;                 /* busy: Mesa maps to EBUSY */
 +			if (sweet_gsvc_wait(f, 0) != 0) {
@@ -132,7 +132,7 @@ index efde8b8..000a7f9 100644
  IOReturn
  SweetGPUClient::submit(IOExternalMethodArguments *args)
  {
-+	reapRetired()
++	reapRetired();
  	struct drm_msm_gem_submit s;
  	if (!sg_in(args, &s)) {
  		return kIOReturnBadArgument;
