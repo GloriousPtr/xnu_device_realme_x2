@@ -1,5 +1,5 @@
 diff --git a/iokit/Kernel/arm/SweetGPUClient.cpp b/iokit/Kernel/arm/SweetGPUClient.cpp
-index efde8b8..000a7f9 100644
+index efde8b8..5620aef 100644
 --- a/iokit/Kernel/arm/SweetGPUClient.cpp
 +++ b/iokit/Kernel/arm/SweetGPUClient.cpp
 @@ -112,6 +112,7 @@ private:
@@ -52,10 +52,11 @@ index efde8b8..000a7f9 100644
 -	uint32_t last = fLastFence;
 -	IOLockUnlock(fLock);
 -	if (last) {
-+	if (f != 0) {
- 		if (p.op & 0x04) { // MSM_PREP_NOSYNC = 0x04
+-		if (p.op & MSM_PREP_NOSYNC) {
 -			if (sweet_gsvc_wait(last, 0) != 0) {
 -				return kIOReturnBusy;                 /* busy: Mesa maps to EBUSY */
++	if (f != 0) {
++		if (p.op & 0x04) { // MSM_PREP_NOSYNC = 0x04
 +			if (sweet_gsvc_wait(f, 0) != 0) {
 +				return kIOReturnBusy;
  			}
