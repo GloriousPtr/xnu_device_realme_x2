@@ -1,5 +1,5 @@
 diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
-index e7310ee..c0060c4 100644
+index e7310ee..a43e769 100644
 --- a/iokit/Kernel/arm/SweetFramebuffer.cpp
 +++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
 @@ -189,6 +189,8 @@ public:
@@ -11,17 +11,16 @@ index e7310ee..c0060c4 100644
  
  	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
  	void addClient(IOMobileFramebufferUserClient *client);
-@@ -362,7 +364,8 @@ AppleCLCD::start(IOService *provider)
- 	PE_parse_boot_argn("sweetfb_hz", &hz, sizeof(hz));
+@@ -363,6 +365,8 @@ AppleCLCD::start(IOService *provider)
  	fFlushTicks = (hz == 0 || hz >= 60) ? 1 : 60 / hz;
  	PE_parse_boot_argn("sweetfbstat", &sweet_fb_stat, sizeof(sweet_fb_stat));
--	fVsync->setTimeoutUS(SWEET_FB_VSYNC_US);
+ 	fVsync->setTimeoutUS(SWEET_FB_VSYNC_US);
 +	nanoseconds_to_absolutetime(SWEET_FB_VSYNC_US * 1000ull, &fPeriodAbs);
 +	fNextVsync = mach_absolute_time() + fPeriodAbs;
  
  	setProperty(kIOUserClientClassKey, "IOMobileFramebufferUserClient");
  	setProperty("external", false);
-@@ -488,6 +491,18 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
+@@ -488,6 +492,18 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
  		    (IOMobileFramebufferUserClient *)fb->fClients->getObject(i);
  		client->notify(SWEET_FB_NOTIFY_VSYNC, values, 6);
  	}
@@ -40,7 +39,7 @@ index e7310ee..c0060c4 100644
  	if (fb->fPowerOff) {
  		/* Fade out: halve every channel each vsync, then black, then idle. */
  		uint32_t step = fb->fFadeStep;
-@@ -503,7 +518,7 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
+@@ -503,7 +519,7 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
  				}
  			}
  		}
@@ -49,7 +48,7 @@ index e7310ee..c0060c4 100644
  		return;
  	}
  	bool flush = fb->fDirty && (count % fb->fFlushTicks) == 0;
-@@ -523,7 +538,7 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
+@@ -523,7 +539,7 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
  	if (sweet_fb_stat && (count % 300) == 0) {
  		sweet_fb_stat_report();
  	}
