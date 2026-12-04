@@ -9,6 +9,9 @@ on:
       keep_going:
         description: make -k (collect all compile errors in one run)
         default: "true"
+      extra_artifacts:
+        description: more artifacts
+        default: "false"
   push:
     branches: [main]
     paths:
@@ -77,6 +80,43 @@ jobs:
           RC_NONARCH_CFLAGS: -ffile-prefix-map=${{ github.workspace }}/dxb=/openmapple
           MAKEFLAGS: ${{ inputs.keep_going == 'false' && '' || '-k' }}
         run: bash build.sh
+
+      - name: Package Linux cross-build sysroot (SDK + fakeroot + .iig)
+        if: always() && inputs.extra_artifacts == 'true'
+        run: |
+          mkdir -p linux-sysroot
+
+          # 1. Dereference & copy the macOS SDK cleanly using ditto
+          SDK=$(xcrun --sdk macosx --show-sdk-path)
+          ditto "$SDK" linux-sysroot/MacOSX.sdk
+
+          # 2. Copy fakeroot (AvailabilityVersions, libfirehose_kernel, exported headers)
+          ditto dxb/fakeroot linux-sysroot/fakeroot
+
+          # 3. Extract all generated .iig.h and .iig.cpp files from the build directory
+          mkdir -p linux-sysroot/iig-generated
+          python3 -c '
+          import os, shutil
+          base = "dxb/build/xnu.obj"
+          out = "linux-sysroot/iig-generated"
+          for root, _, files in os.walk(base):
+              for f in files:
+                  if f.endswith((".iig.h", ".iig.cpp")):
+                      src = os.path.join(root, f)
+                      rel = os.path.relpath(src, base)
+                      dst = os.path.join(out, rel)
+                      os.makedirs(os.path.dirname(dst), exist_ok=True)
+                      shutil.copy2(src, dst)
+          '
+
+          # 4. Compress into a single tarball
+          tar -czf linux-xnu-sysroot.tar.gz linux-sysroot
+
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.extra_artifacts == 'true'
+        with:
+          name: linux-xnu-sysroot
+          path: linux-xnu-sysroot.tar.gz
 
       - name: Collect kernel artifact
         if: always()
