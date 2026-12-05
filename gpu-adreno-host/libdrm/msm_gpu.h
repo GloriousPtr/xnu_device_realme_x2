@@ -19,6 +19,9 @@ extern "C" {
 #define MSM_SEL_IMPORT_IOSURFACE 0x73u
 #define MSM_ABI           1u
 
+#define MSM_BO_CACHE_MASK 0x000f0000u
+#define MSM_BO_WC         0x00020000u
+
 // MSM_SEL_INFO's output (the kernel's struct sweet_gpu_abi_info)
 struct msm_info {
 	uint32_t abi, chip_id, gmem_size, gmem_base;
@@ -43,7 +46,7 @@ struct msm_backend {
 	// One external method: IN goes in, OUT (may be NULL) comes back, both OUTSZ/INSZ bytes. 0 or -errno.
 	int (*call)(void *conn, uint32_t selector, const void *in, size_t insz, void *out, size_t outsz);
 	int (*call_scalar)(void *conn, uint32_t selector, const uint64_t *in, uint32_t n);   // n scalars in, none out
-	void *(*map)(void *conn, uint64_t handle, size_t size);     // memory type = BO handle
+	void *(*map)(void *conn, uint64_t handle, size_t size, bool wc);     // memory type = BO handle
 	int (*unmap)(void *conn, uint64_t handle, void *addr, size_t size);
 };
 extern const struct msm_backend msm_backend_iokit;
@@ -58,6 +61,8 @@ int msm_call_scalar(int fd, uint32_t selector, const uint64_t *in, uint32_t n);
 void *msm_map(int fd, uint64_t handle, size_t size);
 int msm_unmap(void *addr, size_t size);
 size_t msm_mappings(void);               // CPU mappings still in place
+void msm_note_bo(int fd, uint32_t handle, bool wc);   // record a BO's cache mode (false also forgets it)
+bool msm_bo_is_wc(int fd, uint32_t handle);
 
 #ifdef __cplusplus
 }

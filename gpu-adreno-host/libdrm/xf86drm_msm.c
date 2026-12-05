@@ -15,6 +15,10 @@
 #include <stdatomic.h>
 #include <stdio.h>
 
+#ifndef DRM_MSM_GEM_NEW
+#define DRM_MSM_GEM_NEW 0x02
+#endif
+
 bool msm_surface_fd_lookup(int fd, uint32_t *surface, uint32_t *plane, bool *is_bo, uint32_t *bo);
 
 int drmOpenWithType(const char *name, const char *busid, int type)
@@ -84,9 +88,9 @@ _Atomic uint64_t msm_submit_count;
 int drmCommandWriteRead(int fd, unsigned long drmCommandIndex, void *data, unsigned long size)
 {
 	int r = msm_call(fd, MSM_SELECTOR_BASE + (uint32_t)drmCommandIndex, data, size, data, size);
-	if (!r && drmCommandIndex == DRM_MSM_GEM_SUBMIT) {
-		uint64_t n = atomic_fetch_add_explicit(&msm_submit_count, 1, memory_order_relaxed) + 1;
-		if (n <= 16 || (n % 64) == 0) fprintf(stderr, "VMG: msm submit #%llu\n", (unsigned long long)n);
+	if (!r && drmCommandIndex == DRM_MSM_GEM_NEW) {
+		struct { uint64_t size; uint32_t flags; uint32_t handle; } *n = data;   /* drm_msm_gem_new */
+		msm_note_bo(fd, n->handle, (n->flags & MSM_BO_CACHE_MASK) == MSM_BO_WC);
 	}
 	return r;
 }
@@ -98,6 +102,7 @@ int drmIoctl(int fd, unsigned long request, void *arg)
 		uint64_t handle = ((struct drm_gem_close *)arg)->handle;
 		int r = msm_call_scalar(fd, MSM_SEL_GEM_CLOSE, &handle, 1);
 		if (r) { errno = -r; return -1; }
+		msm_note_bo(fd, (uint32_t)handle, false);
 		return 0;
 	}
 	errno = ENOSYS;
@@ -143,6 +148,7 @@ int drmPrimeFDToHandle(int fd, int prime_fd, uint32_t *handle) {
 	if (im.size) {
 		(void)ftruncate(prime_fd, (off_t)im.size);   /* Mesa's lseek(SEEK_END) must see the size */
 	}
+	msm_note_bo(fd, im.handle, false);
 	*handle = im.handle;
 	return 0;
 }
