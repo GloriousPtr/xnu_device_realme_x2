@@ -1,0 +1,15 @@
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+index 4924ae4..ba15d09 100644
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -727,6 +727,10 @@ AppleCLCD::present(const uint8_t *rec)
+ 			continue;
+ 		}
+ 		SweetSurface *s = sweet_surface_copy(id);
++		if (s == NULL || s == fSurface) {
++			OSSafeReleaseNULL(s);
++			continue;
++		}
+ 		uint32_t seq = sweet_surface_gpu_fence(id);
+ 		if (seq != 0 && sweet_gsvc_wait(seq, 0) != 0) {      // still rendering: try next tick
+ 			IOLockLock(fLock);
