@@ -1,0 +1,68 @@
+diff --git a/driver/vmg_exec.c b/driver/vmg_exec.c
+index 17d56be..4ae270d 100644
+--- a/driver/vmg_exec.c
++++ b/driver/vmg_exec.c
+@@ -365,14 +365,21 @@ void vmg_texture_sync(vmg_device *dev, vmg_texture *t, bool to_texture)
+         // Nothing wrote the BO since its creation: the client's memory holds the same bytes, and it is cached.
+         if (t->buffer->gpu_writes == 0 && t->buffer->user_ptr) base = (uint8_t *)t->buffer->user_ptr + t->buffer_offset;
+     } else if (to_texture && t->buffer && !recopy) {
++    		if (t->buffer_hash_valid && t->buffer_gen == t->buffer->gpu_writes && t->buffer_cpu_gen == t->buffer->cpu_gen) {
++      		return;
++      	}
+         t->buffer_gen = t->buffer->gpu_writes;
+-        size_t len = (size_t)bpr * (util_format_get_nblocksy(t->res->format, h) - 1) + util_format_get_stride(t->res->format, w);
+-        if (t->buffer_offset + len <= t->buffer->res->width0) {
+-            uint64_t hash = XXH3_64bits(base, len);
+-            if (t->buffer_hash_valid && hash == t->buffer_hash) return;
+-            t->buffer_hash = hash;
+-            t->buffer_hash_valid = true;
++        t->buffer_cpu_gen = t->buffer->cpu_gen;
++        if (t->buffer->user_ptr && !t->buffer->cpu_access) {
++	        size_t len = (size_t)bpr * (util_format_get_nblocksy(t->res->format, h) - 1) + util_format_get_stride(t->res->format, w);
++	        if (t->buffer_offset + len <= t->buffer->res->width0) {
++							const uint8_t *cached_src = (const uint8_t*)t->buffer->user_ptr + t->buffer_offset;
++	            uint64_t hash = XXH3_64bits(cached_src, len);
++	            if (t->buffer_hash_valid && hash == t->buffer_hash) return;
++	            t->buffer_hash = hash;
++	        }
+         }
++        t->buffer_hash_valid = true;
+     } else if (t->buffer) {
+         t->buffer_hash_valid = false;   // copied out (the buffer now holds the texture) or recopy: hash again
+         if (!to_texture) t->buffer->gpu_writes++;
+diff --git a/driver/vmg_internal.h b/driver/vmg_internal.h
+index 5fccefc..ee35926 100644
+--- a/driver/vmg_internal.h
++++ b/driver/vmg_internal.h
+@@ -31,6 +31,7 @@ struct vmg_resource {
+     uint64_t gpu_writes;
+     bool user_copy;
+     volatile bool cpu_access;
++    uint64_t cpu_gen;
+     void *user_ptr;                   // user_copy: the client's memory (cached; the BO mapping is write-combined)
+     // user_copy buffers: the copied textures over them, shared by every texture over the same region with the same
+     // layout. CoreAnimation makes new texture objects over the same image buffers (the wallpaper, ~10 MB, when the
+@@ -71,6 +72,7 @@ struct vmg_texture {
+     uint32_t buf_view_offset, buf_view_size;   // PIPE_BUFFER view straight on a buffer's resource (bytes; size 0 = whole)
+     uint64_t buffer_hash;             // XXH3 of the buffer bytes at the last copy-in: unchanged = no copy-in
+     uint64_t buffer_gen;              // buffer->gpu_writes at the last copy-in (user_copy buffers: no hashing)
++    uint64_t buffer_cpu_gen;
+     struct vmg_buffer_copy *bcopy;    // user_copy buffers: the shared copy this texture samples (else NULL)
+     bool buffer_hash_valid;
+     uint64_t copy_epoch;              // dev->copy_epoch at the last copy (see vmg_texture_sync)
+diff --git a/driver/vmg_screen.c b/driver/vmg_screen.c
+index d9ab22f..b3c7550 100644
+--- a/driver/vmg_screen.c
++++ b/driver/vmg_screen.c
+@@ -536,7 +536,10 @@ uint64_t vmg_buffer_gpu_address(vmg_device *dev, vmg_resource *r)
+ 
+ void vmg_buffer_cpu_access(vmg_resource *r)
+ {
+-    if (r && !r->cpu_access) r->cpu_access = true;
++	if (r && !r->cpu_access) {
++		r->cpu_access = true;
++		r->cpu_gen++;
++	}
+ }
+ 
+ void vmg_resource_release(vmg_device *dev, vmg_resource *r)

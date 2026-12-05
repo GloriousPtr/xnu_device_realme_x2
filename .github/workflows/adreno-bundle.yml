@@ -51,6 +51,15 @@ jobs:
             git -C "$SRC" apply "$p"
           done
 
+      - name: Apply Mali patches
+        run: |
+          for p in "$GITHUB_WORKSPACE/gpu-adreno-host/mali-patches/"*.patch; do
+            [ -e "$p" ] || continue
+            echo "== $p"
+            git -C "$MALI" apply --check "$p"
+            git -C "$MALI" apply "$p"
+          done
+
       - name: Cache Mesa Build
         uses: actions/cache@v4
         with:
