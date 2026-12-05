@@ -1,0 +1,91 @@
+diff --git a/iokit/Kernel/arm/SweetGPUClient.cpp b/iokit/Kernel/arm/SweetGPUClient.cpp
+index 5620aef..c53df4c 100644
+--- a/iokit/Kernel/arm/SweetGPUClient.cpp
++++ b/iokit/Kernel/arm/SweetGPUClient.cpp
+@@ -112,6 +112,8 @@ private:
+ 		uint32_t size, flags;
+ 		uint64_t gva;
+ 		uint32_t surface;
++		uint32_t plane;
++		uint32_t refs;
+ 		uint32_t fence; // last submit that referenced this buffer
+ 	};
+ 
+@@ -380,7 +382,7 @@ SweetGPUClient::gemNew(IOExternalMethodArguments *args)
+ 		return sg_ret(e);
+ 	}
+ 	IOLockLock(fLock);
+-	fBo[h] = (Bo){ true, false, false, cpu, NULL, (uint32_t)n.size, n.flags, gva };
++	fBo[h] = (Bo){ true, false, false, cpu, NULL, (uint32_t)n.size, n.flags, gva, 0, 0, 1, 0 };
+ 	IOLockUnlock(fLock);
+ 	n.handle = h;
+ 	return sg_out(args, &n) ? sg_ret(e) : kIOReturnBadArgument;
+@@ -424,6 +426,25 @@ SweetGPUClient::importIOSurface(IOExternalMethodArguments *args)
+ 		surf->release();
+ 		return kIOReturnBadArgument;
+ 	}
++
++	IOLockLock(fLock);
++	for (uint32_t k = 1; k <= SG_MAX_BO; k++) {
++		if (fBo[k].used && !fBo[k].retired && fBo[k].imported &&
++		    fBo[k].surface == im.surface_id && fBo[k].plane == im.plane) {
++			fBo[k].refs++;
++			im.handle        = k;
++			im.bytes_per_row = bpr;
++			im.width         = w;
++			im.height        = h;
++			im.offset        = fBo[k].gva + in_page;
++			im.size          = plane_sz;
++			IOLockUnlock(fLock);
++			surf->release();
++			return sg_out(args, &im) ? kIOReturnSuccess : kIOReturnBadArgument;
++		}
++	}
++	IOLockUnlock(fLock);
++
+ 	uint64_t *pa = (uint64_t *)IOMalloc(npages * sizeof(uint64_t));
+ 	if (pa == NULL) {
+ 		surf->release();
+@@ -448,9 +469,29 @@ SweetGPUClient::importIOSurface(IOExternalMethodArguments *args)
+ 		return sg_ret(e ? e : EIO);
+ 	}
+ 	surf->memory->retain();
++
+ 	IOLockLock(fLock);
+-	fBo[bo_h] = (Bo){ true, false, true, NULL, surf->memory, span, 0, gva, im.surface_id };
++	/* Check again in case another thread imported the same (surface_id, plane) concurrently */
++	for (uint32_t k = 1; k <= SG_MAX_BO; k++) {
++		if (fBo[k].used && !fBo[k].retired && fBo[k].imported &&
++		    fBo[k].surface == im.surface_id && fBo[k].plane == im.plane) {
++			fBo[k].refs++;
++			im.handle        = k;
++			im.bytes_per_row = bpr;
++			im.width         = w;
++			im.height        = h;
++			im.offset        = fBo[k].gva + in_page;
++			im.size          = plane_sz;
++			IOLockUnlock(fLock);
++			surf->memory->release();
++			surf->release();
++			(void)sweet_gsvc_bo_free(bo_h);
++			return sg_out(args, &im) ? kIOReturnSuccess : kIOReturnBadArgument;
++		}
++	}
++	fBo[bo_h] = (Bo){ true, false, true, NULL, surf->memory, span, 0, gva, im.surface_id, im.plane, 1, 0 };
+ 	IOLockUnlock(fLock);
++
+ 	surf->release();
+ 	im.handle        = bo_h;
+ 	im.bytes_per_row = bpr;
+@@ -524,6 +565,11 @@ SweetGPUClient::gemClose(IOExternalMethodArguments *args)
+ 		IOLockUnlock(fLock);
+ 		return kIOReturnBadArgument;
+ 	}
++	if (fBo[h].refs > 1) {
++		fBo[h].refs--;
++		IOLockUnlock(fLock);
++		return kIOReturnSuccess;
++	}
+ 	uint32_t f = fBo[h].fence;
+ 	if (f != 0 && sweet_gsvc_wait(f, 0) != 0) {
+ 		fBo[h].retired = true;              // hidden from the client; reapRetired() frees it
