@@ -1,0 +1,32 @@
+diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
+index 71d8650..fc83e39 100644
+--- a/iokit/Kernel/arm/SweetSurface.cpp
++++ b/iokit/Kernel/arm/SweetSurface.cpp
+@@ -354,6 +354,9 @@ sweet_surface_layout(SweetSurface *s, OSDictionary *props)
+ 	if (s->bytesPerRow < (uint64_t)sweet_div_up(s->width, s->elementWidth) * s->bytesPerElement) {
+ 		return kIOReturnBadArgument;
+ 	}
++	if (s->bytesPerRow > 0) {
++		s->bytesPerRow = (s->bytesPerRow + 63u) & ~63u; // align row pitch to 64 bytes to avoid cpu copies
++	}
+ 	// Pad top-level height to a 4-row multiple so single-plane PRIME imports meet Mesa's fdl6_layout minimum BO size requirement.
+ 	end = (uint64_t)s->offset + (uint64_t)s->bytesPerRow * sweet_align_height(s->height, s->elementHeight);
+ 
+@@ -381,9 +384,15 @@ sweet_surface_layout(SweetSurface *s, OSDictionary *props)
+ 			}
+ 			p->bytesPerRow = sweet_dict_u32(pd, "IOSurfacePlaneBytesPerRow",
+ 			    sweet_row_bytes(p->width, p->elementWidth, p->bytesPerElement));
++			if (p->bytesPerRow > 0 && pd->getObject("IOSurfacePlaneOffset") == NULL) {
++				p->bytesPerRow = (p->bytesPerRow + 63u) & ~63u;
++			}
+ 			p->offset = sweet_dict_u32(pd, "IOSurfacePlaneOffset", (uint32_t)next);
+-			p->size = sweet_dict_u32(pd, "IOSurfacePlaneSize",
+-			    p->bytesPerRow * sweet_div_up(p->height, p->elementHeight));
++			uint32_t min_plane_size = p->bytesPerRow * sweet_div_up(p->height, p->elementHeight);
++			p->size = sweet_dict_u32(pd, "IOSurfacePlaneSize", min_plane_size);
++			if (p->size < min_plane_size) {
++				p->size = min_plane_size;
++			}
+ 			next = round_page((uint64_t)p->offset + p->size);
+ 			// Keep p->size and next exact for userspace plane layout, but ensure the backing BO extends to the 4-row aligned end.
+ 			uint64_t padded_plane_end = (uint64_t)p->offset + (uint64_t)p->bytesPerRow * sweet_align_height(p->height, p->elementHeight);
