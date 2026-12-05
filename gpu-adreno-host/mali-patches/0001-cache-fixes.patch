@@ -51,7 +51,7 @@ index 5fccefc..ee35926 100644
      bool buffer_hash_valid;
      uint64_t copy_epoch;              // dev->copy_epoch at the last copy (see vmg_texture_sync)
 diff --git a/driver/vmg_screen.c b/driver/vmg_screen.c
-index d9ab22f..b3c7550 100644
+index d9ab22f..a96a514 100644
 --- a/driver/vmg_screen.c
 +++ b/driver/vmg_screen.c
 @@ -536,7 +536,10 @@ uint64_t vmg_buffer_gpu_address(vmg_device *dev, vmg_resource *r)
@@ -59,7 +59,7 @@ index d9ab22f..b3c7550 100644
  void vmg_buffer_cpu_access(vmg_resource *r)
  {
 -    if (r && !r->cpu_access) r->cpu_access = true;
-+	if (r && !r->cpu_access) {
++	if (r) {
 +		r->cpu_access = true;
 +		r->cpu_gen++;
 +	}
