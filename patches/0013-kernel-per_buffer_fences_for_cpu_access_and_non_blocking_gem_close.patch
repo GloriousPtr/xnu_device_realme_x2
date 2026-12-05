@@ -77,7 +77,7 @@ index efde8b8..5620aef 100644
 -		return kIOReturnSuccess;
 -
 -	return sg_ret(sweet_gsvc_bo_sync(p.handle));   /* clean + invalidate, now that the GPU is done */
-+	return wc ? kIOReturnSuccess : sg_ret(sweet_gsvc_bo_sync(p.handle));
++	return sg_ret(sweet_gsvc_bo_sync(p.handle));
  }
  IOReturn
  SweetGPUClient::gemClose(IOExternalMethodArguments *args)
