@@ -1,16 +1,116 @@
 diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
-index 5fcb66f..d214091 100644
+index 5fcb66f..6388d9a 100644
 --- a/iokit/Kernel/arm/SweetFramebuffer.cpp
 +++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
-@@ -197,6 +197,7 @@ public:
+@@ -197,8 +197,10 @@ public:
  	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
  	void addClient(IOMobileFramebufferUserClient *client);
  	void removeClient(IOMobileFramebufferUserClient *client);
 +	bool flip(SweetSurface *s, uint64_t pa);
  	void swap(const uint8_t *rec);
  	void present(const uint8_t *rec);
++	bool mdpMap(void);
  	bool mdpSetup(void);
-@@ -574,6 +575,39 @@ get32(const uint8_t *p, uint32_t off)
+ 	void mdpSwitch(void);
+ };
+@@ -347,7 +349,11 @@ AppleCLCD::start(IOService *provider)
+ 	fVisRowBytes = fRowBytes;
+ 	int mdp = 0;
+ 	PE_parse_boot_argn("sweetfb_mdpscale", &mdp, sizeof(mdp));
+-	if (fScaled && mdp != 0) {
++	bool haveMdp = false;
++	if (!fScaled || mdp != 0) {         /* flips (unscaled) or MDP scaling */
++		haveMdp = mdpMap();
++	}
++	if (fScaled && mdp != 0 && haveMdp) {
+ 		fMdp = mdpSetup();
+ 	}
+ 	fWorkLoop = IOWorkLoop::workLoop();
+@@ -380,40 +386,61 @@ AppleCLCD::start(IOService *provider)
+ 	return true;
+ }
+ 
+-/* Map the MDP and check that VIG0 scans the panel buffer; the canvas buffer follows it in the carve-out. */
++/*
++ * Map the MDP, find the CTLs that stage VIG0 and check that VIG0 scans the panel
++ * buffer. Everything a flip needs; called once. fMdpRegs/fMdpCtls stay 0 on failure.
++ */
++bool
++AppleCLCD::mdpMap(void)
++{
++	if (fPhys != SWEET_MDP_SPLASH_PA) {
++		IOLog("SWEET FB: MDP not used (framebuffer 0x%llx is not the splash carve-out)\n", fPhys);
++		return false;
++	}
++	vm_offset_t regs = ml_io_map((vm_offset_t)SWEET_MDP_PA, SWEET_MDP_SIZE);
++	if (regs == 0) {
++		return false;
++	}
++	uint32_t srcSize = sweet_mdp_rd(regs, SWEET_MDP_VIG0 + SWEET_MDP_SSPP_SRC_SIZE);
++	uint32_t outSize = sweet_mdp_rd(regs, SWEET_MDP_VIG0 + SWEET_MDP_SSPP_OUT_SIZE);
++	uint32_t addr = sweet_mdp_rd(regs, SWEET_MDP_VIG0 + SWEET_MDP_SSPP_SRC0_ADDR);
++	uint32_t stride = sweet_mdp_rd(regs, SWEET_MDP_VIG0 + SWEET_MDP_SSPP_SRC_YSTRIDE0);
++	uint32_t ctls = 0;
++	for (uint32_t i = 0; i < SWEET_MDP_CTLS; i++) {
++		for (uint32_t lm = 0; lm < 4; lm++) {     /* CTL_LAYER(LM0..LM3); VIG0's blend stage is bits 0-2 */
++			if (sweet_mdp_rd(regs, SWEET_MDP_CTL(i) + 4 * lm) & 0x7) {
++				ctls |= 1u << i;
++			}
++		}
++	}
++	IOLog("SWEET FB: MDP VIG0 src 0x%x out 0x%x addr 0x%x stride 0x%x, CTLs 0x%x\n",
++	    srcSize, outSize, addr, stride, ctls);
++	if (addr != (uint32_t)fPhys || outSize != ((fHeight << 16) | fWidth) || ctls == 0) {
++		IOLog("SWEET FB: MDP not used (unexpected VIG0 state)\n");
++		return false;
++	}
++	fMdpCtls = ctls;
++	fMdpRegs = regs;        /* published last: swap() treats nonzero as "flips possible" */
++	return true;
++}
++
++/* Scaled canvas only: the canvas buffer follows the panel buffer in the carve-out. */
+ bool
+ AppleCLCD::mdpSetup(void)
+ {
+ 	uint64_t panelBytes = (uint64_t)fRowBytes * fHeight;
+ 	uint64_t canvasBytes = (uint64_t)fLogicalW * 4 * fLogicalH;
+-	if (fPhys != SWEET_MDP_SPLASH_PA || panelBytes > SWEET_MDP_CANVAS_OFF ||
++	if (fMdpRegs == 0 || panelBytes > SWEET_MDP_CANVAS_OFF ||
+ 	    SWEET_MDP_CANVAS_OFF + canvasBytes > SWEET_MDP_SPLASH_SIZE) {
+ 		IOLog("SWEET FB: MDP scaling not used (framebuffer 0x%llx, %llu + %llu bytes)\n",
+ 		    fPhys, panelBytes, canvasBytes);
+ 		return false;
+ 	}
+-	fMdpRegs = ml_io_map((vm_offset_t)SWEET_MDP_PA, SWEET_MDP_SIZE);
+-	if (fMdpRegs == 0) {
+-		return false;
+-	}
+ 	uint32_t ver = sweet_mdp_rd(fMdpRegs, SWEET_MDP_QSEED + SWEET_MDP_QSEED_VERSION);
+ 	uint32_t op = sweet_mdp_rd(fMdpRegs, SWEET_MDP_QSEED + SWEET_MDP_QSEED_OP_MODE);
+-	uint32_t srcSize = sweet_mdp_rd(fMdpRegs, SWEET_MDP_VIG0 + SWEET_MDP_SSPP_SRC_SIZE);
+-	uint32_t outSize = sweet_mdp_rd(fMdpRegs, SWEET_MDP_VIG0 + SWEET_MDP_SSPP_OUT_SIZE);
+-	uint32_t addr = sweet_mdp_rd(fMdpRegs, SWEET_MDP_VIG0 + SWEET_MDP_SSPP_SRC0_ADDR);
+-	uint32_t stride = sweet_mdp_rd(fMdpRegs, SWEET_MDP_VIG0 + SWEET_MDP_SSPP_SRC_YSTRIDE0);
+-	for (uint32_t i = 0; i < SWEET_MDP_CTLS; i++) {
+-		for (uint32_t lm = 0; lm < 4; lm++) {     /* CTL_LAYER(LM0..LM3); VIG0's blend stage is bits 0-2 */
+-			if (sweet_mdp_rd(fMdpRegs, SWEET_MDP_CTL(i) + 4 * lm) & 0x7) {
+-				fMdpCtls |= 1u << i;
+-			}
+-		}
+-	}
+-	IOLog("SWEET FB: MDP qseed ver 0x%x op 0x%x, VIG0 src 0x%x out 0x%x addr 0x%x stride 0x%x, CTLs 0x%x\n",
+-	    ver, op, srcSize, outSize, addr, stride, fMdpCtls);
+-	if (ver == 0 || ver == 0xffffffffu || addr != (uint32_t)fPhys ||
+-	    outSize != ((fHeight << 16) | fWidth) || fMdpCtls == 0) {
+-		IOLog("SWEET FB: MDP scaling not used (unexpected VIG0 state)\n");
++	IOLog("SWEET FB: MDP qseed ver 0x%x op 0x%x\n", ver, op);
++	if (ver == 0 || ver == 0xffffffffu) {
++		IOLog("SWEET FB: MDP scaling not used (no QSEED)\n");
+ 		return false;
+ 	}
+ 	fCanvasPhys = fPhys + SWEET_MDP_CANVAS_OFF;
+@@ -574,6 +601,39 @@ get32(const uint8_t *p, uint32_t off)
  static uint32_t sweet_fb_swaps_logged;
  static uint64_t sweet_fb_swap_count;
  
@@ -50,7 +150,7 @@ index 5fcb66f..d214091 100644
  /* Copy each enabled layer's surface into the panel memory (no scaling). */
  /*
   * A swap only records the frame: copying 10 MB into the panel on every
-@@ -584,6 +618,15 @@ static uint64_t sweet_fb_swap_count;
+@@ -584,6 +644,15 @@ static uint64_t sweet_fb_swap_count;
  void
  AppleCLCD::swap(const uint8_t *rec)
  {
@@ -67,7 +167,7 @@ index 5fcb66f..d214091 100644
  	memcpy(fPending, rec, SWEET_FB_SWAP_REC_SIZE);
  	fDirty = true;
 diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
-index 965bc05..caa9e03 100644
+index 965bc05..71d8650 100644
 --- a/iokit/Kernel/arm/SweetSurface.cpp
 +++ b/iokit/Kernel/arm/SweetSurface.cpp
 @@ -71,6 +71,7 @@ static IOLock       *sweet_surface_lock;
@@ -78,7 +178,17 @@ index 965bc05..caa9e03 100644
  static uint32_t      sweet_surface_next_id = 1;
  static uint32_t      sweet_surface_creates_logged;
  static uint64_t      sweet_surface_wired;       /* bytes of buffer surfaces */
-@@ -742,22 +743,41 @@ IOSurfaceRootUserClient::create(IOExternalMethodArguments *args)
+@@ -102,6 +103,9 @@ OSDefineMetaClassAndStructors(SweetSurface, OSObject);
+ void
+ SweetSurface::free()
+ {
++	if (displaySlot != 0) {
++		sweet_display_slot_used[displaySlot - 1] = false;
++	}
+ 	if (OSDynamicCast(IOBufferMemoryDescriptor, memory) != NULL) {
+ 		OSAddAtomic64(-(SInt64)allocSize, (volatile SInt64 *)&sweet_surface_wired);
+ 	}
+@@ -742,25 +746,46 @@ IOSurfaceRootUserClient::create(IOExternalMethodArguments *args)
  	s->parentID = args->scalarInputCount > 0 ? (uint32_t)args->scalarInput[0] : 0;
  	ret = sweet_surface_layout(s, props);
  	if (ret == kIOReturnSuccess) {
@@ -87,14 +197,10 @@ index 965bc05..caa9e03 100644
 -		    s->allocSize <= SWEET_SURFACE_WIRED_MAX) {
 -			mem = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
 -			    kIODirectionInOut | kIOMemoryKernelUserShared, s->allocSize, page_size);
--		}
--		if (mem == NULL) {
--			OSAddAtomic64(-(SInt64)s->allocSize, (volatile SInt64 *)&sweet_surface_wired);
--			ret = kIOReturnNoMemory;
 +		char name[32];
 +		proc_selfname(name, sizeof(name));
-+		if (!strcmp(name, "backboardd") && s->width == 1125 && s->height == 2436 &&
-+    s->pixelFormat == 0x42475241 && s->bytesPerRow == 4608 && s->allocSize <= SWEET_DISPLAY_SLOT_SIZE) {
++		if (!strcmp(name, "backboardd") && s->width == 1125 && s->height == 2436 && s->pixelFormat == 0x42475241 && s->bytesPerRow == 4608 && s->allocSize <= SWEET_DISPLAY_SLOT_SIZE) {
++			IOLockLock(sweet_surface_lock);
 +			for (uint32_t i = 0; i < 2 && s->memory == NULL; i++) {
 +				if (!sweet_display_slot_used[i]) {
 +					s->memory = IOMemoryDescriptor::withPhysicalAddress(SWEET_DISPLAY_SLOT_PA(i), s->allocSize, kIODirectionInOut);
@@ -108,13 +214,19 @@ index 965bc05..caa9e03 100644
 +					}
 +				}
 +			}
- 		} else {
++			IOLockUnlock(sweet_surface_lock);
+ 		}
+-		if (mem == NULL) {
+-			OSAddAtomic64(-(SInt64)s->allocSize, (volatile SInt64 *)&sweet_surface_wired);
+-			ret = kIOReturnNoMemory;
+-		} else {
 -			bzero(mem->getBytesNoCopy(), s->allocSize);
 -			(void)mem->performOperation(kIOMemoryIncoherentIOFlush, 0, s->allocSize);
 -			s->memory = mem;
 -			s->mapCache = kIOMapDefaultCache;
 -			if (!sweet_surface_publish(s)) {
 -				ret = kIOReturnNoResources;
++		if (s->memory == NULL) {
 +			IOBufferMemoryDescriptor *mem = NULL;
 +			if ((uint64_t)OSAddAtomic64(s->allocSize, (volatile SInt64 *)&sweet_surface_wired) +
 +			    s->allocSize <= SWEET_SURFACE_WIRED_MAX) {
@@ -129,12 +241,15 @@ index 965bc05..caa9e03 100644
 +				(void)mem->performOperation(kIOMemoryIncoherentIOFlush, 0, s->allocSize);
 +				s->memory = mem;
 +				s->mapCache = kIOMapDefaultCache;
-+				if (!sweet_surface_publish(s)) {
-+					ret = kIOReturnNoResources;
-+				}
  			}
  		}
  	}
++	if (ret == kIOReturnSuccess && !sweet_surface_publish(s)) {
++		ret = kIOReturnNoResources;
++	}
+ 	if (ret != kIOReturnSuccess || sweet_surface_creates_logged < 64) {
+ 		char name[32];
+ 		proc_selfname(name, sizeof(name));
 diff --git a/iokit/Kernel/arm/SweetSurface.h b/iokit/Kernel/arm/SweetSurface.h
 index fbcdfac..7fc59a5 100644
 --- a/iokit/Kernel/arm/SweetSurface.h
