@@ -116,7 +116,7 @@ index 37fd7b4..efde8b8 100644
  	for (uint32_t i = 0; i < s.nr_bos; i++) {
 -		(void)sweet_gsvc_bo_sync(bos[i].handle);   /* every BO in the submit, not only the IBs */
 +		uint32_t h = bos[i].handle;
-+		if (h >= 1 && h <= SG_MAX_BO && fBo[h].used && !fBo[h].imported) {
++		if (h >= 1 && h <= SG_MAX_BO && fBo[h].used && !sg_wc(fBo[h]) && !fBo[h].imported) {
 +			bos[nsync++].handle = h;
 +		}
 +	}
