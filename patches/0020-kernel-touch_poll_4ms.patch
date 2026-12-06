@@ -1,0 +1,31 @@
+diff --git a/bsd/dev/sweet_touch.c b/bsd/dev/sweet_touch.c
+index f233d6a..f3468ba 100644
+--- a/bsd/dev/sweet_touch.c
++++ b/bsd/dev/sweet_touch.c
+@@ -56,7 +56,7 @@ void sweet_touch_init(void);
+ #define SYNA_REC_LEN      8u       /* RMI4 F12 object record */
+ #define SYNA_MAX_X        1079u
+ #define SYNA_MAX_Y        2339u
+-#define SYNA_DUMP_DEFAULT 30
++#define SYNA_DUMP_DEFAULT 0
+ 
+ /*
+  * Pixel 4a (sunfish, boot-arg sweetfts=1): STMicro FTM5 at 0x49 on the same
+@@ -1035,7 +1035,7 @@ touch_x2_run(void)
+ 	unsigned errors = 0, ticks = 0;
+ 	while (!st.dead) {
+ 		if (!st.irq_hint || st.active || !(touch_rd(st.gpio, TOUCH_GPIO_IO(9)) & 1u) ||
+-			(++ticks % 10u) == 0) {
++			(++ticks % 12u) == 0) {
+ 			int e = touch_syna();
+ 		if (e) {
+ 			if ((errors++ % 100u) == 0) {
+@@ -1048,7 +1048,7 @@ touch_x2_run(void)
+ 			errors = 0;
+ 		}
+ 			}
+-			touch_wait(10);
++			touch_wait(st.active ? 4 : 8);
+ 	}
+ 	touch_report(0, st.x, st.y);
+ }
