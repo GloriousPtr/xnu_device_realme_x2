@@ -1,0 +1,161 @@
+diff --git a/bsd/dev/sweet_gsvc.c b/bsd/dev/sweet_gsvc.c
+index 9999ef1..f83492b 100644
+--- a/bsd/dev/sweet_gsvc.c
++++ b/bsd/dev/sweet_gsvc.c
+@@ -119,7 +119,7 @@ static const uint32_t gs_protect[32] = {
+ #define GS_PTE_ADDR_MASK        0x0000fffffffff000ull
+ #define GS_MAX_BO               64u
+ #define GS_BO_MAX_BYTES         (16u << 20)
+-#define GS_MAX_IBS              16u
++#define GS_MAX_IBS              128u
+ #define GS_SCRATCH_WORDS        1024u
+ #define GS_GICD_PA              0x17a00000u
+ #define GS_GPU_INTID            332u            /* sdmmagpie-gpu.dtsi: GIC_SPI 300 */
+@@ -407,10 +407,19 @@ gs_wait_seq(uint32_t seq, uint32_t timeout_ms)
+ 		if (el >= (uint64_t)timeout_ms * 1000u) {
+ 			return ETIMEDOUT;
+ 		}
+-		if (el < 1000u) {
+-			delay(10);
++		if (el < 50u || !ml_get_interrupts_enabled() || ml_at_interrupt_context()) {
++			delay(5);
+ 		} else {
+-			gpu_sleep_ms(1);
++			uint64_t rem_us = (uint64_t)timeout_ms * 1000u - el;
++			uint64_t deadline;
++			clock_interval_to_deadline((uint32_t)MIN(rem_us, 10000u), NSEC_PER_USEC, &deadline);
++			if (assert_wait_deadline((event_t)&gs_fence, THREAD_UNINT, deadline) == THREAD_WAITING) {
++				if (gs_passed(seq) || gs_dead) {
++					clear_wait(current_thread(), THREAD_AWAKENED);
++				} else {
++					thread_block(THREAD_CONTINUE_NULL);
++				}
++			}
+ 		}
+ 	}
+ }
+@@ -672,7 +681,7 @@ gs_survey(void)
+ 	printf("SWEET GSVC:   CP_ALWAYS_ON %llu\n", gs_alwayson());
+ 	gs_base_cpint = gs_rd(GS_CP_INTERRUPT_STATUS);
+ 
+-	gs_gicd = ml_io_map(GS_GICD_PA, 0x1000u);
++	gs_gicd = ml_io_map(GS_GICD_PA, 0x8000u);
+ 	int en = gs_gic_bit(0x100u), pend = gs_gic_bit(0x200u);
+ 	printf("SWEET GSVC:   GICD %#x: INTID %u enabled %d pending %d (want enabled 0)\n", GS_GICD_PA, GS_GPU_INTID, en,
+ 	    pend);
+@@ -768,6 +777,8 @@ gs_protect_init(void)
+ 	return gs_clean("6.1") && gs_page_check("6.1") == 0 && mk && ok;
+ }
+ 
++void sweet_gsvc_irq(void);
++
+ /* 6.2: CACHE_FLUSH_TS fences, polled from the CPU; then the poller */
+ static void gs_poller(void *arg, wait_result_t result);
+ 
+@@ -832,6 +843,20 @@ gs_fences(void)
+ 	gs_wr(GS_RBBM_INT_CLEAR_CMD, gs_rd(GS_RBBM_INT_0_STATUS));
+ 	gs_dump("after 6.2");
+ 	ok = gs_clean("6.2") && gs_page_check("6.2") == 0 && ok;
++	if (ok && gs_gicd && gs_latches) {
++		uint32_t reg = GS_GPU_INTID / 32u;
++		uint32_t bit = 1u << (GS_GPU_INTID % 32u);
++		uint32_t cfg_reg = 0xc00u + 4u * (GS_GPU_INTID / 16u);
++		uint32_t cfg_shift = (GS_GPU_INTID % 16u) * 2u;
++		/* Group 1 NS, level-sensitive (00), clear pending, priority 0xa0, route to CPU 0, enable */
++		gpu_wr(gs_gicd, 0x080u + 4u * reg, gpu_rd(gs_gicd, 0x080u + 4u * reg) | bit);
++		gpu_wr(gs_gicd, cfg_reg, gpu_rd(gs_gicd, cfg_reg) & ~(3u << cfg_shift));
++		*(volatile uint8_t *)(gs_gicd + 0x400u + GS_GPU_INTID) = 0xa0u;
++		*(volatile uint64_t *)(gs_gicd + 0x6000u + 8u * GS_GPU_INTID) = 0ull;
++		gpu_wr(gs_gicd, 0x280u + 4u * reg, bit);
++		gpu_wr(gs_gicd, 0x100u + 4u * reg, bit);
++		printf("SWEET GSVC:   GICD INTID %u enabled %d pending %d\n", GS_GPU_INTID, gs_gic_bit(0x100u), gs_gic_bit(0x200u));
++	}
+ 	if (ok) {
+ 		thread_t thread;
+ 		gs_progress_us = gs_now_us();
+@@ -846,6 +871,34 @@ gs_fences(void)
+ 	return ok;
+ }
+ 
++void
++sweet_gsvc_irq(void)
++{
++	if (!gs_latches) {
++		return;
++	}
++	uint32_t st = gs_rd(GS_RBBM_INT_0_STATUS);
++	if (st) {
++		gs_wr(GS_RBBM_INT_CLEAR_CMD, st);
++		uint32_t hw = gs_hang_test ? (st & GS_INT_HANG) : 0;
++		if (hw) {
++			if (!gs_hw_hang_seen) {
++				gs_hw_hang_us = gs_now_us();
++				gs_hw_hang_seen = true;
++			}
++			gs_hw_hang_n += 1u;
++		}
++		uint32_t err = st & GS_INT_ERRORS & ~hw;
++		if (err) {
++			gs_int_err |= err;
++			if (gs_fence) {
++				gs_fence[3] += 1u;
++			}
++		}
++	}
++	thread_wakeup((event_t)&gs_fence);
++}
++
+ /*
+  * The poller: fence and RBBM_INT_0_STATUS every 1 ms while work is
+  * outstanding. Fatal error bits, or 2 s without progress (fence, RPTR or
+@@ -888,7 +941,7 @@ gs_poller(void *arg, wait_result_t result)
+ 					printf("SWEET GSVC: poller: RBBM_INT_0_STATUS 0x%08x has error bits 0x%08x\n", st, err);
+ 				}
+ 			}
+-			if (st & GS_INT_FATAL & ~hw) {
++			if ((st | gs_int_err) & GS_INT_FATAL & ~hw) {
+ 				gs_kill("fatal error bit in RBBM_INT_0_STATUS");
+ 				return;
+ 			}
+diff --git a/iokit/Kernel/arm/SweetGPUClient.cpp b/iokit/Kernel/arm/SweetGPUClient.cpp
+index c53df4c..2adacfc 100644
+--- a/iokit/Kernel/arm/SweetGPUClient.cpp
++++ b/iokit/Kernel/arm/SweetGPUClient.cpp
+@@ -41,7 +41,7 @@ extern "C" {
+ extern "C" void sweet_surface_note_gpu_use(uint32_t id, uint32_t seq);
+ 
+ #define SG_MAX_BO        2048u
+-#define SG_MAX_IBS       16u
++#define SG_MAX_IBS       128u
+ #define SG_MAX_BOS       1024u
+ #define SG_GPU_ID        618u
+ #define SG_WAIT_MAX_MS   5000u
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+index 84b5cb1..db229b2 100644
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1873,6 +1873,8 @@ handle_simd_trap(arm_saved_state_t *state, uint32_t esr)
+ 	__builtin_unreachable();
+ }
+ 
++extern void sweet_gsvc_irq(void);
++
+ void
+ sleh_irq(arm_saved_state_t *state)
+ {
+@@ -1913,7 +1915,9 @@ sleh_irq(arm_saved_state_t *state)
+ 		cpu_signal_handler();
+ 	} else {
+ 		sleh_interrupt_handler_prologue(state, DBG_INTR_TYPE_OTHER);
+-		if (cdp->interrupt_handler) {
++		if (intid == 332u) {
++			sweet_gsvc_irq();
++		} else if (cdp->interrupt_handler) {
+ 			cdp->interrupt_handler(cdp->interrupt_target,
+ 			    cdp->interrupt_refCon,
+ 			    cdp->interrupt_nub,
+@@ -2161,4 +2165,3 @@ sleh_invalid_stack(arm_context_t *context, uint32_t esr __unused, vm_offset_t fa
+ 
+ 	panic_with_thread_kernel_state("Invalid kernel stack pointer (probable corruption).", &context->ss);
+ }
+-
