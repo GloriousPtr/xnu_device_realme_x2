@@ -1,0 +1,41 @@
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+index ba15d09..0d61c1e 100644
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -615,17 +615,8 @@ AppleCLCD::flip(SweetSurface *s, uint64_t pa)
+ 	}
+ 	IOLockUnlock(fLock);
+ 	vm_offset_t r = fMdpRegs;
+-	sweet_mdp_wr(r, SWEET_MDP_VIG0 + SWEET_MDP_SSPP_SRC0_ADDR, (uint32_t)(pa + s->offset));
+-	sweet_mdp_wr(r, SWEET_MDP_VIG0 + SWEET_MDP_SSPP_SRC_YSTRIDE0, s->bytesPerRow);
+-	sweet_mdp_wr(r, SWEET_MDP_VIG0 + SWEET_MDP_SSPP_SRC_XY, ((uint32_t)fOffY << 16) | (uint32_t)fOffX);
+-	sweet_mdp_wr(r, SWEET_MDP_VIG0 + SWEET_MDP_SSPP_SRC_SIZE, (fHeight << 16) | fWidth);
+-	__asm__ volatile ("dsb sy" ::: "memory");
+-	for (uint32_t i = 0; i < SWEET_MDP_CTLS; i++) {
+-		if (fMdpCtls & (1u << i)) {
+-			sweet_mdp_wr(r, SWEET_MDP_CTL(i) + SWEET_MDP_CTL_FLUSH, SWEET_MDP_CTL_FLUSH_VIG0);
+-		}
+-	}
+-	for (int t = 0; t < 50; t++) {                   // the hardware clears the bit when it latches
++	/* Wait only if the previous frame's CTL_FLUSH hasn't latched at vsync yet */
++	for (int t = 0; t < 20; t++) {
+ 		uint32_t pend = 0;
+ 		for (uint32_t i = 0; i < SWEET_MDP_CTLS; i++) {
+ 			if (fMdpCtls & (1u << i)) {
+@@ -637,6 +628,16 @@ AppleCLCD::flip(SweetSurface *s, uint64_t pa)
+ 		}
+ 		IOSleep(1);
+ 	}
++	sweet_mdp_wr(r, SWEET_MDP_VIG0 + SWEET_MDP_SSPP_SRC0_ADDR, (uint32_t)(pa + s->offset));
++	sweet_mdp_wr(r, SWEET_MDP_VIG0 + SWEET_MDP_SSPP_SRC_YSTRIDE0, s->bytesPerRow);
++	sweet_mdp_wr(r, SWEET_MDP_VIG0 + SWEET_MDP_SSPP_SRC_XY, ((uint32_t)fOffY << 16) | (uint32_t)fOffX);
++	sweet_mdp_wr(r, SWEET_MDP_VIG0 + SWEET_MDP_SSPP_SRC_SIZE, (fHeight << 16) | fWidth);
++	__asm__ volatile ("dsb sy" ::: "memory");
++	for (uint32_t i = 0; i < SWEET_MDP_CTLS; i++) {
++		if (fMdpCtls & (1u << i)) {
++			sweet_mdp_wr(r, SWEET_MDP_CTL(i) + SWEET_MDP_CTL_FLUSH, SWEET_MDP_CTL_FLUSH_VIG0);
++		}
++	}
+ 	// to drive fade anim
+ 	uintptr_t kaddr = s->kernelAddress();
+ 	if (kaddr != 0) {
