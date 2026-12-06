@@ -1,5 +1,5 @@
 diff --git a/driver/vmg_exec.c b/driver/vmg_exec.c
-index 17d56be..490c1a0 100644
+index 17d56be..e1ec9e3 100644
 --- a/driver/vmg_exec.c
 +++ b/driver/vmg_exec.c
 @@ -2,6 +2,7 @@
@@ -10,6 +10,34 @@ index 17d56be..490c1a0 100644
  #include "vmg_internal.h"
  #include <stdio.h>
  #include <stdlib.h>
+@@ -365,14 +366,20 @@ void vmg_texture_sync(vmg_device *dev, vmg_texture *t, bool to_texture)
+         // Nothing wrote the BO since its creation: the client's memory holds the same bytes, and it is cached.
+         if (t->buffer->gpu_writes == 0 && t->buffer->user_ptr) base = (uint8_t *)t->buffer->user_ptr + t->buffer_offset;
+     } else if (to_texture && t->buffer && !recopy) {
+-        t->buffer_gen = t->buffer->gpu_writes;
+-        size_t len = (size_t)bpr * (util_format_get_nblocksy(t->res->format, h) - 1) + util_format_get_stride(t->res->format, w);
+-        if (t->buffer_offset + len <= t->buffer->res->width0) {
+-            uint64_t hash = XXH3_64bits(base, len);
+-            if (t->buffer_hash_valid && hash == t->buffer_hash) return;
+-            t->buffer_hash = hash;
+-            t->buffer_hash_valid = true;
++    		vmg_resource *b = t->buffer;
++      	bool cached = !b->transfer && b->map;
++       	size_t len = (size_t)bpr * (util_format_get_nblocksy(t->res->format, h) - 1) + util_format_get_stride(t->res->format, w);
++        if (cached && t->buffer_offset + len <= b->res->width0) {
++        	uint64_t hash = XXH3_64bits(base, len);
++         	if (t->buffer_hash_valid && hash == t->buffer_hash) return;
++          t->buffer_hash = hash;
++        } else {
++        if (t->buffer_hash_valid && t->buffer_gen == b->gpu_writes && t->buffer_cpu_gen == b->cpu_gen)
++        	return;
+         }
++        t->buffer_gen = b->gpu_writes;
++        t->buffer_cpu_gen = b->cpu_gen;
++        t->buffer_hash_valid = true;
+     } else if (t->buffer) {
+         t->buffer_hash_valid = false;   // copied out (the buffer now holds the texture) or recopy: hash again
+         if (!to_texture) t->buffer->gpu_writes++;
 diff --git a/driver/vmg_internal.h b/driver/vmg_internal.h
 index 5fccefc..ee35926 100644
 --- a/driver/vmg_internal.h
